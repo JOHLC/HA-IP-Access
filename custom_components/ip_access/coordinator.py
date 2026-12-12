@@ -1,4 +1,4 @@
-"""Poll Core auth metadata and manage known addresses."""
+"""Poll Core auth metadata and keep read-only IP Access diagnostics."""
 
 from asyncio import Task
 from dataclasses import replace
@@ -6,42 +6,60 @@ from datetime import datetime, timedelta
 from ipaddress import ip_address, ip_network
 import logging
 
+from homeassistant.auth import EVENT_USER_ADDED, EVENT_USER_REMOVED, EVENT_USER_UPDATED
 from homeassistant.components import persistent_notification
+from homeassistant.components.system_log.const import EVENT_SYSTEM_LOG
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 from homeassistant.util.yaml.loader import load_yaml
-from homeassistant.exceptions import HomeAssistantError
 
 from .activity import (
-    Activity,
-    ActivityHistory,
-    Snapshot,
-    async_read_activity,
-    latest_access_by_user,
-    load_history,
+    Activity, ActivityHistory, Snapshot, async_read_activity, latest_activity_by_key, load_history,
 )
 from .const import (
+    CONF_ACCOUNT_DIAGNOSTICS,
     CONF_EXCLUDE,
     CONF_EXCLUDE_CLIENTS,
     CONF_GEOLOCATION,
     CONF_NOTIFY,
     CONF_PROVIDER,
     CONF_RETENTION,
+    CONF_TRACKED_CLIENTS,
     CONF_TRACKED_USERS,
     DEFAULT_PROVIDER,
     DEFAULT_RETENTION,
     DOMAIN,
+    EVENT_DIAGNOSTIC,
     EVENT_NEW_IP,
     LEGACY_OUTFILE,
     LEGACY_STORAGE_KEY,
 )
+from .diagnostics import read_http, record_inventory
+from .metrics import (
+    ObservationHistory,
+    Session,
+    inventory_changes,
+    inventory_counts,
+    observed_counts,
+    parse_invalid_auth,
+    source_changes,
+)
 from .providers import async_lookup
 
 _LOGGER = logging.getLogger(__name__)
+ACCOUNT_EVENTS = {
+    EVENT_USER_ADDED: "account_added",
+    EVENT_USER_REMOVED: "account_removed",
+    EVENT_USER_UPDATED: "account_updated",
+}
+INVALID_AUTH_METRICS = (
+    "invalid_auth_requests_1h", "invalid_auth_requests_24h", "last_invalid_auth_request",
+)
 
 
 def _read_legacy_history(path: str) -> dict:
@@ -57,7 +75,7 @@ def _read_legacy_history(path: str) -> dict:
 
 
 class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
-    """Keep local activity collection independent of external lookups."""
+    """Keep activity, read-only diagnostics, and optional enrichment current."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         super().__init__(
@@ -68,23 +86,35 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
             update_interval=timedelta(minutes=1),
             always_update=False,
         )
+        self._entry = entry
         settings = entry.data | entry.options
-        self._networks = tuple(ip_network(value, strict=False) for value in settings.get(CONF_EXCLUDE, []))
+        self._networks = tuple(
+            ip_network(value, strict=False) for value in settings.get(CONF_EXCLUDE, [])
+        )
         self._clients = set(settings.get(CONF_EXCLUDE_CLIENTS, []))
         self._tracked_users = set(settings.get(CONF_TRACKED_USERS, []))
+        self._tracked_clients = set(settings.get(CONF_TRACKED_CLIENTS, []))
+        self.account_diagnostics = settings.get(CONF_ACCOUNT_DIAGNOSTICS, False)
         self._notify = settings.get(CONF_NOTIFY, True)
         self._geolocation = settings.get(CONF_GEOLOCATION, False)
         self._provider = settings.get(CONF_PROVIDER, DEFAULT_PROVIDER)
         self._retention_days = settings.get(CONF_RETENTION, DEFAULT_RETENTION)
         self._store: Store[dict] = Store(hass, 1, DOMAIN, private=True, atomic_writes=True)
+        self._diagnostic_store: Store[dict] = Store(
+            hass, 1, f"{DOMAIN}.observations", private=True, atomic_writes=True
+        )
         self._history: ActivityHistory
+        self._observations: ObservationHistory
+        self._inventory: dict[str, Session] | None = None
+        self._bans: dict[str, datetime] | None = None
         self._geo_task: Task[None] | None = None
         self._geo_ip: str | None = None
         self._geo_result: dict[str, str] = {}
         self._geo_expires: datetime | None = None
+        self._listeners_to_remove: list[CALLBACK_TYPE] = []
 
     async def _async_setup(self) -> None:
-        """Load the integration's history or import the old cache once."""
+        """Restore private history and subscribe to Core's log and account events."""
         stored = await self._store.async_load()
         if stored is None:
             legacy_store: Store[dict] = Store(
@@ -95,35 +125,169 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
             stored = await self.hass.async_add_executor_job(
                 _read_legacy_history, self.hass.config.path(LEGACY_OUTFILE)
             )
-        self._history = ActivityHistory(load_history(stored if isinstance(stored, dict) else {}), self._retention_days)
+        self._history = ActivityHistory(
+            load_history(stored if isinstance(stored, dict) else {}), self._retention_days
+        )
+        observations = await self._diagnostic_store.async_load()
+        self._observations = ObservationHistory(observations if isinstance(observations, dict) else {})
+        self._listeners_to_remove.append(
+            self.hass.bus.async_listen(EVENT_SYSTEM_LOG, self._handle_invalid_auth)
+        )
+        if self.account_diagnostics:
+            self._listeners_to_remove.extend(
+                self.hass.bus.async_listen(event_type, self._handle_account_change)
+                for event_type in ACCOUNT_EVENTS
+            )
+        self._entry.async_on_unload(self._unsubscribe)
 
     async def _async_update_data(self) -> Snapshot:
-        rows = await async_read_activity(self.hass)
-        sessions = {
-            session: activity
+        users = await self.hass.auth.async_get_users()
+        rows = await async_read_activity(self.hass, users)
+        eligible = {
+            session: (activity, client)
             for session, (activity, client) in rows.items()
-            if client not in self._clients
-            and not any(ip_address(activity.ip) in network for network in self._networks)
+            if client not in self._clients and not self._excluded_ip(activity.ip)
         }
+        sessions = {session: activity for session, (activity, _) in eligible.items()}
+        previous = self._history.sessions
         old_history = self._history.known
-        first_refresh = self._history.sessions is None
         now = dt_util.utcnow()
         snapshot, new_ips = self._history.update(sessions, now)
+        for old, current in source_changes(previous, sessions):
+            self._publish(
+                "source_ip_changed",
+                previous_ip=old.ip,
+                ip=current.ip,
+                username=current.username,
+                last_used_at=current.used_at.isoformat(),
+            )
         for activity in new_ips:
+            self._observations.new_sources.append(now)
             self._publish_new_ip(activity)
-        if self._geolocation and snapshot.latest:
-            ip = snapshot.latest.ip
-            if ip != self._geo_ip or self._geo_expires is None or self._geo_expires <= now:
-                if self._geo_task is None or self._geo_task.done():
-                    self._geo_task = self.hass.async_create_background_task(
-                        self._async_lookup(ip), "IP Access geolocation"
-                    )
-        if first_refresh or old_history != self._history.known:
+        if new_ips:
+            self._diagnostic_store.async_delay_save(self._observations.serialize, 10)
+        if snapshot.latest and self._geolocation:
+            self._schedule_geo(snapshot.latest.ip, now)
+
+        if previous is None or old_history != self._history.known:
             await self._store.async_save(self._serialize_history())
+
+        inventory = record_inventory(users, self._clients, now)
+        diagnostics = self._inventory_and_ban_metrics(inventory, now)
+        if self.account_diagnostics:
+            active = [user for user in users if user.is_active and not user.system_generated]
+            diagnostics["administrator_accounts"] = sum(user.is_admin for user in active)
+            enabled_mfa = [
+                await self.hass.auth.async_get_enabled_mfa(user) for user in active
+            ]
+            diagnostics["accounts_without_mfa"] = sum(not modules for modules in enabled_mfa)
+        diagnostics["source_matches_trusted_proxy"] = (
+            self._source_matches_proxy(snapshot.latest.ip) if snapshot.latest else None
+        )
+        diagnostics.update(observed_counts(self._history.known, now))
+        if self._retention_days < 7:
+            diagnostics["unique_source_ips_7d"] = None
+        diagnostics.update(self._rolling_metrics(dt_util.utcnow()))
+
+        user_access = latest_activity_by_key(
+            (activity.user_id, activity) for activity in sessions.values()
+            if activity.user_id in self._tracked_users
+        )
+        client_access = latest_activity_by_key(
+            (client, activity) for activity, client in eligible.values()
+            if client in self._tracked_clients
+        )
+        user_inventory = {
+            user_id: inventory_counts(
+                {key: row for key, row in inventory.items() if row.user_id == user_id}, now
+            )
+            for user_id in self._tracked_users
+        }
         return replace(
             snapshot,
-            user_access=latest_access_by_user(sessions.values(), self._tracked_users),
+            metrics=diagnostics,
+            user_access=user_access,
+            client_access=client_access,
+            user_inventory=user_inventory,
         )
+
+    @callback
+    def _excluded_ip(self, value: str) -> bool:
+        address = ip_address(value)
+        return any(address in network for network in self._networks)
+
+    @callback
+    def _inventory_and_ban_metrics(self, inventory: dict[str, Session], now: datetime) -> dict:
+        metrics = inventory_counts(inventory, now)
+        for kind, count in inventory_changes(self._inventory, inventory).items():
+            if count:
+                self._publish(kind, count=count)
+        self._inventory = inventory
+
+        http = read_http(self.hass)
+        if http.bans is not None and self._bans is not None:
+            for ip in sorted(http.bans.keys() - self._bans.keys()):
+                self._publish("ip_ban_added", ip=ip, banned_at=http.bans[ip].isoformat())
+            for ip in sorted(self._bans.keys() - http.bans.keys()):
+                self._publish("ip_ban_removed", ip=ip)
+        newest_ban = max(http.bans.values(), default=None) if http.bans else None
+        if newest_ban and (
+            self._observations.last_ban is None or newest_ban > self._observations.last_ban
+        ):
+            self._observations.last_ban = newest_ban
+            self._diagnostic_store.async_delay_save(self._observations.serialize, 10)
+        self._bans = http.bans
+        metrics.update(
+            ip_banning_enabled=http.enabled,
+            ban_threshold=http.threshold,
+            ips_nearing_ban_threshold=http.nearing_threshold,
+            blocked_ip_count=len(http.bans) if http.bans is not None else None,
+            last_ban_added=self._observations.last_ban,
+        )
+        return metrics
+
+    @callback
+    def _rolling_metrics(self, now: datetime) -> dict:
+        if self._observations.prune(now):
+            self._diagnostic_store.async_delay_save(self._observations.serialize, 10)
+        metrics = self._observations.values(now)
+        if not getattr(self.hass.data.get("system_log"), "fire_event", False):
+            metrics.update(dict.fromkeys(INVALID_AUTH_METRICS))
+        return metrics
+
+    @callback
+    def _publish(self, kind: str, **data) -> None:
+        self.hass.bus.async_fire(EVENT_DIAGNOSTIC, {"kind": kind, **data})
+
+    @callback
+    def _handle_invalid_auth(self, event: Event) -> None:
+        now = dt_util.utcnow()
+        parsed = parse_invalid_auth(event.data, now)
+        if parsed is None:
+            return
+        ip, when = parsed
+        if self._excluded_ip(ip):
+            return
+        self._observations.record_invalid(when)
+        rolling = self._rolling_metrics(now)
+        self._diagnostic_store.async_delay_save(self._observations.serialize, 10)
+        self._publish("invalid_auth_detected", ip=ip, observed_at=when.isoformat())
+        if self.data is not None and self.last_update_success:
+            self.data = replace(self.data, metrics={**self.data.metrics, **rolling})
+            self.async_update_listeners()
+
+    @callback
+    def _handle_account_change(self, event: Event) -> None:
+        self._publish(ACCOUNT_EVENTS[event.event_type])
+
+    @callback
+    def _source_matches_proxy(self, value: str) -> bool | None:
+        """Compare a resolved address with loaded proxy networks."""
+        server = getattr(self.hass, "http", None)
+        if server is None:
+            return None
+        address = ip_address(value)
+        return any(address in network for network in server.trusted_proxies)
 
     @callback
     def _serialize_history(self) -> dict:
@@ -151,11 +315,22 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
                 notification_id=f"{DOMAIN}_{activity.ip}",
             )
 
+    @callback
+    def _schedule_geo(self, ip: str, now: datetime) -> None:
+        if ip == self._geo_ip and self._geo_expires and self._geo_expires > now:
+            return
+        if self._geo_task is None or self._geo_task.done():
+            self._geo_task = self.hass.async_create_background_task(
+                self._async_lookup(ip), "IP Access geolocation"
+            )
+
     async def _async_lookup(self, ip: str) -> None:
         result = await async_lookup(async_get_clientsession(self.hass), ip, self._provider)
         self._geo_ip = ip
         self._geo_result = result
-        self._geo_expires = dt_util.utcnow() + (timedelta(days=1) if result else timedelta(minutes=10))
+        self._geo_expires = dt_util.utcnow() + (
+            timedelta(days=1) if result else timedelta(minutes=10)
+        )
         if self.data and self.data.latest and self.data.latest.ip == ip:
             self.async_update_listeners()
 
@@ -165,7 +340,18 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
         return self._geo_result if self._geo_ip == ip else {}
 
     @callback
+    def _unsubscribe(self) -> None:
+        for unsubscribe in self._listeners_to_remove:
+            unsubscribe()
+        self._listeners_to_remove.clear()
+
+    @callback
     def cancel_geo_lookup(self) -> None:
         """Cancel an in-flight request on unload."""
         if self._geo_task is not None:
             self._geo_task.cancel()
+
+    async def async_flush_observations(self) -> None:
+        """Write pending rolling counts before a new entry instance starts."""
+        self._unsubscribe()
+        await self._diagnostic_store.async_save(self._observations.serialize())

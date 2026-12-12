@@ -19,12 +19,14 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
+    CONF_ACCOUNT_DIAGNOSTICS,
     CONF_EXCLUDE,
     CONF_EXCLUDE_CLIENTS,
     CONF_GEOLOCATION,
     CONF_NOTIFY,
     CONF_PROVIDER,
     CONF_RETENTION,
+    CONF_TRACKED_CLIENTS,
     CONF_TRACKED_USERS,
     DEFAULT_PROVIDER,
     DEFAULT_RETENTION,
@@ -136,11 +138,23 @@ class IPAccessOptionsFlow(OptionsFlowWithReload):
             user_id for user_id in settings.get(CONF_TRACKED_USERS, [])
             if user_id in eligible_ids
         ]
+        client_choices = set(settings.get(CONF_TRACKED_CLIENTS, [])) | {
+            token.client_id for user in users if user.is_active and not user.system_generated
+            for token in user.refresh_tokens.values() if token.client_id
+        }
         schema = _form(settings).extend(
             {
                 probatio.Optional(CONF_TRACKED_USERS, default=selected): SelectSelector(
                     SelectSelectorConfig(options=choices, multiple=True, sort=True)
-                )
+                ),
+                probatio.Optional(
+                    CONF_TRACKED_CLIENTS, default=settings.get(CONF_TRACKED_CLIENTS, [])
+                ): SelectSelector(
+                    SelectSelectorConfig(options=sorted(client_choices), multiple=True)
+                ),
+                probatio.Optional(
+                    CONF_ACCOUNT_DIAGNOSTICS, default=settings.get(CONF_ACCOUNT_DIAGNOSTICS, False)
+                ): BooleanSelector(),
             }
         )
         return self.async_show_form(

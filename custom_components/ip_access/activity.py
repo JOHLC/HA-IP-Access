@@ -10,6 +10,7 @@ from ipaddress import IPv6Address, ip_address
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from homeassistant.auth.models import User
     from homeassistant.core import HomeAssistant
 
 
@@ -58,13 +59,20 @@ class Snapshot:
     latest: Activity | None
     previous: datetime | None = None
     new_ip: bool = False
-    user_access: dict[str, datetime] = field(default_factory=dict)
+    metrics: dict[str, int | bool | datetime | None] = field(default_factory=dict)
+    user_access: dict[str, Activity] = field(default_factory=dict)
+    client_access: dict[str, Activity] = field(default_factory=dict)
+    user_inventory: dict[str, dict[str, int | datetime | None]] = field(default_factory=dict)
 
 
-async def async_read_activity(hass: HomeAssistant) -> dict[str, tuple[Activity, str | None]]:
+async def async_read_activity(
+    hass: HomeAssistant, users: list[User] | None = None
+) -> dict[str, tuple[Activity, str | None]]:
     """Read a minimal snapshot from Core's in-memory auth manager."""
     activity = {}
-    for user in await hass.auth.async_get_users():
+    if users is None:
+        users = await hass.auth.async_get_users()
+    for user in users:
         for token in user.refresh_tokens.values():
             if token.last_used_at is None or not token.last_used_ip:
                 continue
@@ -78,19 +86,15 @@ async def async_read_activity(hass: HomeAssistant) -> dict[str, tuple[Activity, 
     return activity
 
 
-def latest_access_by_user(
-    activities: Iterable[Activity], tracked_users: set[str]
-) -> dict[str, datetime]:
-    """Get the latest eligible session activity for each selected account."""
-    results: dict[str, datetime] = {}
-    for activity in activities:
-        user_id = activity.user_id
-        if user_id is None or user_id not in tracked_users:
-            continue
-        previous = results.get(user_id)
-        if previous is None or activity.used_at > previous:
-            results[user_id] = activity.used_at
-    return results
+def latest_activity_by_key(
+    rows: Iterable[tuple[str | None, Activity]],
+) -> dict[str, Activity]:
+    """Find the newest observation for each selected account or client."""
+    latest: dict[str, Activity] = {}
+    for key, row in rows:
+        if key is not None and (key not in latest or row.used_at > latest[key].used_at):
+            latest[key] = row
+    return latest
 
 
 def load_history(rows: dict) -> dict[str, IPHistory]:
