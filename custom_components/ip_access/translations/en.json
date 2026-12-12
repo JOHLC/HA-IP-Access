@@ -1,0 +1,44 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Monitor Home Assistant access",
+        "description": "Observe session activity and detect new source IPs. Geolocation sends public IPs to the selected provider when enabled.",
+        "data": {
+          "enable_notification": "Show a persistent notification for each new IP",
+          "exclude": "Excluded IP addresses or CIDR ranges",
+          "exclude_clients": "Excluded Home Assistant client IDs",
+          "enable_geolocation": "Enable external IP geolocation",
+          "provider": "Geolocation provider",
+          "retention_days": "Days to remember an IP"
+        }
+      }
+    },
+    "error": {
+      "invalid_network": "Enter valid IP addresses or CIDR ranges, one per line."
+    },
+    "abort": {
+      "already_configured": "IP Access is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Access monitoring options",
+        "description": "Changes take effect after the integration reloads.",
+        "data": {
+          "enable_notification": "Show a persistent notification for each new IP",
+          "exclude": "Excluded IP addresses or CIDR ranges",
+          "exclude_clients": "Excluded Home Assistant client IDs",
+          "enable_geolocation": "Enable external IP geolocation",
+          "provider": "Geolocation provider",
+          "retention_days": "Days to remember an IP",
+          "tracked_users": "Users with individual last access sensors"
+        }
+      }
+    },
+    "error": {
+      "invalid_network": "Enter valid IP addresses or CIDR ranges, one per line."
+    }
+  }
+}

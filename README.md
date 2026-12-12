@@ -1,0 +1,49 @@
+# IP Access
+
+![IP Access shield](custom_components/ip_access/brand/icon.png)
+
+IP Access shows the latest IP address that Home Assistant observed using a session and can alert when a session uses an unfamiliar source address. It reads Home Assistant's in-memory token activity metadata. Session refreshes and network changes count as access activity, and multiple uses between polls can collapse into the latest observation.
+
+Requires Home Assistant 2026.12.2 or later.
+
+<!-- ha-marketplace:exclude-start -->
+## Install
+
+[![Open IP Access in the Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=JOHLC&repository=HA-IP-Access&category=integration)
+
+1. In Home Assistant Marketplace, add [JOHLC/HA-IP-Access](https://github.com/JOHLC/HA-IP-Access) as a custom repository with the **Integration** category. Install **IP Access**.
+2. Restart Home Assistant if prompted.
+3. Under **Settings → Devices & services**, choose **Add integration** and search for **IP Access**.
+
+For manual installation, copy `custom_components/ip_access` from this repository into your Home Assistant configuration's `custom_components` folder, then restart.
+
+[![Set up IP Access in Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=ip_access)
+
+<!-- ha-marketplace:exclude-end -->
+
+## Entities
+
+| Entity | What it shows |
+| --- | --- |
+| Last observed Home Assistant access | Latest observed source IP. The legacy ID is `sensor.last_successful_authentication`. |
+| IP Access · Last access | Timestamp of the latest observed access, suitable for dashboard cards. |
+| IP Access · New source IP | Timestamp and details of the latest unfamiliar source IP observation. Use this event entity in an automation. |
+| IP Access · Last access · *User* | Latest activity timestamp for an account you select in the integration's options. Account sensors are optional. |
+
+The `ip_access_new_ip` event is also available on Home Assistant's event bus. It contains `ip`, `username`, and `last_used_at`, with one event for each unfamiliar address observed. An automation can trigger on either the event entity or the bus event. The first poll after startup establishes a baseline without sending alerts.
+
+## Options and privacy
+
+- Exclude source IP addresses, CIDR ranges, or Home Assistant client IDs. Enter one value per line. These filters apply to the shared and per-user sensors and to new-IP alerts.
+- Choose whether to show a built-in persistent notification. The native event and event bus still work when that notification is disabled.
+- Known IPs are kept locally for 90 days by default. If present, history from the previous Authenticated integration is imported once and pruned to the configured retention window. Recorder and backups have their own retention settings.
+- Optional geolocation sends public IPs to the selected external provider. It defaults to off and does not delay new-IP events.
+- When adding entities to a shared dashboard, consider who should see account activity and source IPs.
+
+The IP is whatever Home Assistant recorded. For reverse proxies, consult [Home Assistant's HTTP integration documentation](https://www.home-assistant.io/integrations/http/#reverse-proxies) and compare against an access test from a known external network. IP Access currently observes activity and does not manage Home Assistant's IP bans.
+
+## Development
+
+On Python 3.14 with `aiohttp` installed, run `PYTHONPATH=custom_components/ip_access python -m unittest discover -s tests -v`. GitHub Actions also runs Home Assistant's manifest validator and the Marketplace/HACS repository validator.
+
+IP Access is based on [Authenticated](https://github.com/custom-components/authenticated) and the [rarosalion fork](https://github.com/rarosalion/authenticated). It retains the original [MIT license](LICENSE).
