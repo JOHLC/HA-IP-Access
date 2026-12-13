@@ -33,16 +33,21 @@ For manual installation, copy `custom_components/ip_access` from this repository
 
 By default, the automation reports new sources, invalid authentication requests and IP bans added or removed. It listens to the three event entities on the selected service. It ignores ordinary session refreshes from known addresses. Invalid request alerts require [System Log events](#invalid-authentication-monitoring).
 
-Tap an alert to open the IP Access device or use **System logs** to investigate in Home Assistant. On Android, repeated invalid requests update one notification and alert once while it remains visible. Phone alerts are independent of the built-in persistent notifications. The blueprint defaults to event-only messages. If you enable details, the phone can display IP addresses and, for new sources, the account name.
+Tap an alert to open the IP Access device or use **System logs** to investigate in Home Assistant. On Android, repeated invalid requests update one notification and alert once while it remains visible. Full details groups these alerts by IP so a different source can still get your attention. Phone alerts are independent of the built-in persistent notifications. The blueprint defaults to event-only messages. If you enable details, the phone can display IP addresses and, for new sources, the account name.
 
-With IP Access 0.6.2 or later, **Full details** adds the hostname, reported browser or app, operating system, a shortened request path, and recent invalid request totals when available. Totals cover all monitored sources. Re-import the updated blueprint to see this choice in an existing automation. **Run actions** previews this layout using fictional data.
+With IP Access 0.7.0 or later, re-import the blueprint and choose **Full details**. Under **Configure → History and privacy**, turn on **Look up addresses for access alerts** for reverse DNS and select an **IP location lookup** provider for public addresses. Both are optional. Tap **Run actions** to preview the layout with fictional data.
 
 > **IP Access · Sign-in request rejected**<br>
-> OFFICE-PC (192.0.2.17)<br>
-> Edge 158 on Windows · /auth/login_flow/…<br>
-> All sources · 1 in 1h · 3 in 24h
+> 🌐 203.0.113.42<br>
+> 📍 Toronto, Ontario, Canada<br>
+> 🏢 Example ISP · AS12345<br>
+> 💻 Edge 158 on Windows<br>
+> 🔗 /auth/login_flow/…<br>
+> ⚠️ 3 attempts in the last hour
 
-The reported client and reverse DNS name can be inaccurate. The log does not establish which account was attempted or why authentication failed.
+A local source might appear as **🏠 Local network · OFFICE-PC (192.168.1.25)**. Public hostnames appear in parentheses after the address. The blueprint skips missing fields. GeoIP describes the approximate network location, which may be a VPN or a provider’s gateway. Hostnames and client details can be inaccurate.
+
+Attempts count invalid authentication warnings from that IP, including the current request. These can include expired tokens. The warning does not identify an account or explain why authentication failed. The sensor still counts all monitored sources.
 
 ## Entities
 
@@ -72,6 +77,8 @@ Each [Home Assistant event entity](https://www.home-assistant.io/integrations/ev
 
 The `ip_access_new_ip` bus event includes `ip`, `username`, and `last_used_at`. The `ip_access_diagnostic` bus event includes the `kind` for IP changes, invalid-auth warnings, ban and session changes, and optional account changes. Use the bus event for diagnostics without a dedicated event entity. The first poll establishes a baseline without sending new-IP, session, or ban alerts.
 
+Address events include `network_scope` (public, local or special). Monitored addresses also include `source_invalid_auth_requests_1h`. Optional lookups apply to new sources, source changes, invalid authentication and IP ban changes. They can supply `hostname`, `city`, `region`, `country`, `network_organization`, `asn` and `timezone`. Excluded addresses skip lookups even for ban changes.
+
 New-source and invalid-auth counts reflect observations collected since those features were enabled. IP and session changes are based on observations across polls. A removed session may have expired or been revoked. A stale API token has gone unused for at least 30 days, measured from creation if it has never been used.
 
 ## Settings
@@ -88,8 +95,9 @@ Version 0.6 removes the standalone diagnostic option. If you used the extra enti
 
 ### Privacy and removal
 
-- **Local data.** IP Access reads session metadata from Home Assistant. It keeps the two latest observation times per IP in a private store for 90 days by default. It stores minute counts of new addresses for seven days and invalid requests for 24 hours, plus the latest invalid request and ban timestamps. Counts may include the partial minute at the start of each window. These stores contain no credential values or request text.
-- **Shared data.** Entity attributes, notifications and events may include IPs and usernames. Invalid authentication events can also contain the hostname, known route prefix, reported client family and major version, OS and aggregate counts. Phone privacy choices control the push message only. Home Assistant can retain these event attributes. IP Access omits the raw user agent, query strings, login flow identifiers and unknown path segments. Optional account details include aggregate administrator and MFA counts. Selected user and client IDs are part of the integration settings. When location lookup is enabled, IP Access sends the latest eligible public IP to the chosen external service over HTTPS. Its response can include a city, region, country, network, ASN and time zone.
+- **Local data.** IP Access reads session metadata from Home Assistant. It keeps the two latest observation times per IP in a private store for 90 days by default. It stores minute counts of new addresses for seven days and invalid requests for 24 hours, plus the latest invalid request and ban timestamps. Per-IP counts use hashed addresses in the private observation store for one hour, starting at upgrade, with a limit of 2,048 recent sources. Hashes can be matched to known IPs. Counts may include the partial minute at the start of each window. These stores contain no credential values or request text.
+- **Shared data.** Entity attributes, notifications and events may include IPs and usernames. Invalid authentication events can also contain the hostname, known route prefix, reported client family and major version, OS and aggregate counts. Phone privacy choices control the push message only. Home Assistant can retain these event attributes. IP Access omits the raw user agent, query strings, login flow identifiers and unknown path segments. Optional account details include aggregate administrator and MFA counts. Selected user and client IDs are part of the integration settings.
+- **Lookups.** Selecting a provider sends the latest eligible public session IP over HTTPS. The separate alert lookup switch enables reverse DNS through the system resolver for public and local IPs and extends the selected provider to public event IPs. Core may already supply a hostname. Local and special-use IPs skip GeoIP. With the provider off, DNS can still work. Lookups run concurrently with a two-second timeout. Results stay in memory for up to 12 hours. IP Access limits new lookups to six at once and 30 per minute. Alerts still go out with available details when lookups fail or reach these limits.
 - **Import.** If setup detects an Authenticated history file, you can opt in to copying its known IP addresses and timestamps under **History and privacy**. The original files are left untouched. Existing IP Access history survives upgrades and reloads.
 - **Removal.** Removing the integration entry in Devices & services deletes the private IP and observation stores. Remove the entry before uninstalling its code. Reinstalling starts from session information still available in Home Assistant. Recorder, event history, notifications, backups and any original Authenticated files are managed separately.
 

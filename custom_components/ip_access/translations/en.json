@@ -40,13 +40,15 @@
               "retention_days": "Days to remember IP addresses",
               "provider": "IP location lookup",
               "account_diagnostics": "Include account security details",
-              "import_history": "Import addresses from Authenticated"
+              "import_history": "Import addresses from Authenticated",
+              "event_lookups": "Look up addresses for access alerts"
             },
             "data_description": {
               "retention_days": "An address can trigger a new alert after this many days of inactivity.",
-              "provider": "Selecting a provider sends the latest public IP address to that service.",
+              "provider": "Selecting a provider sends the latest public session IP to that service. Off disables all location lookups.",
               "account_diagnostics": "Show how many accounts are administrators or lack multi-factor authentication. Send account changes to automations.",
-              "import_history": "Copy previously known IP addresses and timestamps once. Leave off to start with current sessions only."
+              "import_history": "Copy previously known IP addresses and timestamps once. Leave off to start with current sessions only.",
+              "event_lookups": "Use system DNS for hostnames. Send public event IPs to the selected location provider, including rejected requests and ban changes. Private IPs skip location lookup."
             },
             "description": "Home Assistant users with access to these entities or events may see IP addresses and account names. Recorder and backups can retain this data."
           }
@@ -101,12 +103,14 @@
             "data": {
               "retention_days": "Days to remember IP addresses",
               "provider": "IP location lookup",
-              "account_diagnostics": "Include account security details"
+              "account_diagnostics": "Include account security details",
+              "event_lookups": "Look up addresses for access alerts"
             },
             "data_description": {
               "retention_days": "An address can trigger a new alert after this many days of inactivity.",
-              "provider": "Selecting a provider sends the latest public IP address to that service.",
-              "account_diagnostics": "Show how many accounts are administrators or lack multi-factor authentication. Send account changes to automations."
+              "provider": "Selecting a provider sends the latest public session IP to that service. Off disables all location lookups.",
+              "account_diagnostics": "Show how many accounts are administrators or lack multi-factor authentication. Send account changes to automations.",
+              "event_lookups": "Use system DNS for hostnames. Send public event IPs to the selected location provider, including rejected requests and ban changes. Private IPs skip location lookup."
             },
             "description": "Home Assistant users with access to these entities or events may see IP addresses and account names. Recorder and backups can retain this data."
           }

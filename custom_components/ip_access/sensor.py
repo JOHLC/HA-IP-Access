@@ -141,7 +141,7 @@ class IPAccessSensor(CoordinatorEntity[IPAccessCoordinator], SensorEntity):
         geo = self.coordinator.geolocation(data.latest.ip)
         family, scope = source_type(data.latest.ip)
         return {
-            "hostname": None,
+            "hostname": geo.get("hostname"),
             "ip_family": family,
             "source_type": scope,
             "matches_trusted_proxy": data.metrics.get("source_matches_trusted_proxy"),

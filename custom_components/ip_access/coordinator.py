@@ -1,6 +1,5 @@
 """Poll Core auth metadata and keep read-only IP Access diagnostics."""
 
-from asyncio import Task
 from dataclasses import replace
 from datetime import datetime, timedelta
 from ipaddress import ip_address, ip_network
@@ -12,17 +11,17 @@ from homeassistant.components.system_log.const import EVENT_SYSTEM_LOG
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 from homeassistant.util.yaml.loader import load_yaml
 
 from .activity import (
-    Activity, ActivityHistory, Snapshot, async_read_activity, latest_activity_by_key, load_history,
+    Activity, ActivityHistory, Snapshot, async_read_activity, latest_activity_by_key, load_history, normalize_ip,
 )
 from .const import (
     CONF_ACCOUNT_DIAGNOSTICS,
+    CONF_EVENT_LOOKUPS,
     CONF_EXCLUDE,
     CONF_EXCLUDE_CLIENTS,
     CONF_GEOLOCATION,
@@ -42,6 +41,7 @@ from .const import (
     OBSERVATIONS_KEY,
 )
 from .diagnostics import read_http, record_inventory
+from .enrichment import AddressEnricher
 from .metrics import (
     ObservationHistory,
     Session,
@@ -51,7 +51,7 @@ from .metrics import (
     parse_invalid_auth,
     source_changes,
 )
-from .providers import async_lookup
+from .providers import network_scope
 
 _LOGGER = logging.getLogger(__name__)
 ACCOUNT_EVENTS = {
@@ -109,10 +109,10 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
         self._observations: ObservationHistory
         self._inventory: dict[str, Session] | None = None
         self._bans: dict[str, datetime] | None = None
-        self._geo_task: Task[None] | None = None
-        self._geo_ip: str | None = None
-        self._geo_result: dict[str, str] = {}
-        self._geo_expires: datetime | None = None
+        self._enricher = AddressEnricher(
+            hass, self._provider if self._geolocation else None,
+            settings.get(CONF_EVENT_LOOKUPS, False),
+        )
         self._listeners_to_remove: list[CALLBACK_TYPE] = []
 
     async def _async_setup(self) -> None:
@@ -173,7 +173,9 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
         if new_ips:
             self._diagnostic_store.async_delay_save(self._observations.serialize, 10)
         if snapshot.latest and self._geolocation:
-            self._schedule_geo(snapshot.latest.ip, now)
+            ip = snapshot.latest.ip
+            if network_scope(ip) == "public" and self._enricher.cached(ip) is None:
+                self._enricher.lookup(ip, lambda _: self._refresh_geo(ip))
 
         if previous is None or old_history != self._history.known:
             await self._store.async_save(self._serialize_history())
@@ -220,7 +222,8 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
     @callback
     def _excluded_ip(self, value: str) -> bool:
         address = ip_address(value)
-        return any(address in network for network in self._networks)
+        normalized = ip_address(normalize_ip(value))
+        return any(address in network or normalized in network for network in self._networks)
 
     @callback
     def _inventory_and_ban_metrics(self, inventory: dict[str, Session], now: datetime) -> dict:
@@ -265,7 +268,31 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
 
     @callback
     def _publish(self, kind: str, **data) -> None:
-        self.hass.bus.async_fire(EVENT_DIAGNOSTIC, {"kind": kind, **data})
+        if "ip" in data:
+            self._publish_address(EVENT_DIAGNOSTIC, {"kind": kind, **data})
+        else:
+            self.hass.bus.async_fire(EVENT_DIAGNOSTIC, {"kind": kind, **data})
+
+    @callback
+    def _publish_address(self, event_type: str, data: dict) -> None:
+        """Capture the source count before any asynchronous work."""
+        ip = normalize_ip(data["ip"])
+        data["network_scope"] = network_scope(ip)
+        if self._excluded_ip(data["ip"]):
+            # Core ban changes still reflect the complete list.
+            self.hass.bus.async_fire(event_type, data)
+            return
+        data["source_invalid_auth_requests_1h"] = self._observations.source_count(
+            ip, dt_util.utcnow()
+        )
+        if self._enricher.event_lookups:
+            self._enricher.lookup(
+                ip,
+                lambda details: self.hass.bus.async_fire(event_type, {**details, **data}),
+                data.get("hostname"),
+            )
+        else:
+            self.hass.bus.async_fire(event_type, data)
 
     @callback
     def _handle_invalid_auth(self, event: Event) -> None:
@@ -276,7 +303,7 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
         ip, when = parsed.ip, parsed.observed_at
         if self._excluded_ip(ip):
             return
-        self._observations.record_invalid(when)
+        self._observations.record_invalid(when, ip)
         rolling = self._rolling_metrics(now)
         self._diagnostic_store.async_delay_save(self._observations.serialize, 10)
         self._publish(
@@ -317,7 +344,7 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
     @callback
     def _publish_new_ip(self, activity: Activity) -> None:
         used_at = activity.used_at.isoformat()
-        self.hass.bus.async_fire(
+        self._publish_address(
             EVENT_NEW_IP,
             {"ip": activity.ip, "username": activity.username, "last_used_at": used_at},
         )
@@ -331,28 +358,14 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
             )
 
     @callback
-    def _schedule_geo(self, ip: str, now: datetime) -> None:
-        if ip == self._geo_ip and self._geo_expires and self._geo_expires > now:
-            return
-        if self._geo_task is None or self._geo_task.done():
-            self._geo_task = self.hass.async_create_background_task(
-                self._async_lookup(ip), "IP Access geolocation"
-            )
-
-    async def _async_lookup(self, ip: str) -> None:
-        result = await async_lookup(async_get_clientsession(self.hass), ip, self._provider)
-        self._geo_ip = ip
-        self._geo_result = result
-        self._geo_expires = dt_util.utcnow() + (
-            timedelta(days=1) if result else timedelta(minutes=10)
-        )
+    def _refresh_geo(self, ip: str) -> None:
         if self.data and self.data.latest and self.data.latest.ip == ip:
             self.async_update_listeners()
 
     @callback
     def geolocation(self, ip: str) -> dict[str, str]:
-        """Return enrichment for the currently displayed IP if available."""
-        return self._geo_result if self._geo_ip == ip else {}
+        """Return cached details for the displayed IP."""
+        return self._enricher.cached(ip) or {}
 
     @callback
     def _unsubscribe(self) -> None:
@@ -362,9 +375,8 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
 
     @callback
     def cancel_geo_lookup(self) -> None:
-        """Cancel an in-flight request on unload."""
-        if self._geo_task is not None:
-            self._geo_task.cancel()
+        """Stop lookups and discard cached details on unload."""
+        self._enricher.cancel()
 
     async def async_flush_observations(self) -> None:
         """Write pending rolling counts before a new entry instance starts."""
