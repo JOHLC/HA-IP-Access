@@ -56,11 +56,30 @@ class MetricsTests(TestCase):
             ],
             "timestamp": NOW.timestamp() - 2,
         }
-        self.assertEqual(
-            parse_invalid_auth(data, NOW), ("2001:db8::1", NOW - timedelta(seconds=2))
-        )
+        result = parse_invalid_auth(data, NOW)
+        self.assertEqual(result.ip, "2001:db8::1")
+        self.assertEqual(result.observed_at, NOW - timedelta(seconds=2))
+        self.assertEqual(result.details, {"hostname": "example.test"})
         self.assertIsNone(parse_invalid_auth({**data, "name": "custom_components.example"}, NOW))
         self.assertIsNone(parse_invalid_auth({**data, "message": ["Banned IP 192.0.2.1"]}, NOW))
+
+    def test_context_limits_and_unrecognized_requests(self):
+        for host, path, client, expected in [
+            ("192.0.2.8", "/api/webhook/private", "curl/8.0", {"request_path": "/api/webhook/…", "client": "curl 8"}),
+            ("<script>", "/private/file", "unrecognized", {}),
+            ("host.test", "/auth/token?secret", "Firefox/132.1", {"request_path": "/auth/token", "client": "Firefox 132", "hostname":"host.test"}),
+            ("192.0.2.8", "/api/websocket", "Mozilla/5.0 (iPhone) Version/17.1 Mobile Safari/604.1", {"request_path":"/api/websocket","client":"Safari 17","operating_system":"iPhone"}),
+        ]:
+            with self.subTest(path=path):
+                result = parse_invalid_auth({
+                    "name":"homeassistant.components.http.ban",
+                    "level":"WARNING",
+                    "message":(
+                        f"Login attempt or request with invalid authentication from {host} (192.0.2.8). "
+                        f"Requested URL: '{path}'. ({client})"
+                    )
+                }, NOW)
+                self.assertEqual(result.details, expected)
 
     def test_rolling_history_restores_and_drops_expired_data(self):
         history = ObservationHistory({})
