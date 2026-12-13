@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Access monitoring",
-        "description": "Monitor IP addresses used by Home Assistant sessions. Each event shows **Unknown** until it happens for the first time.",
+        "description": "Events show **Unknown** until they first occur. Invalid authentication monitoring requires System Log events (`system_log.fire_event: true`).",
         "data": {
           "enable_notification": "Notify me about new IP addresses"
         },
@@ -13,7 +13,7 @@
         "sections": {
           "exclusions": {
             "name": "Exclusions",
-            "description": "Ignore activity from these sources. Enter one address, network or client ID per line.",
+            "description": "Exclude one address, network or client ID per line. Excluded IPs are removed from remembered addresses. Past event totals remain unchanged.",
             "data": {
               "exclude": "IP addresses and networks",
               "exclude_clients": "Client IDs"
@@ -25,7 +25,7 @@
           },
           "individual": {
             "name": "Individual sensors",
-            "description": "Each selection adds one Last access sensor. Leave both lists empty to track overall activity only.",
+            "description": "Each selection adds one Last access sensor. Deselecting a user or client removes that sensor. Check any automations that use it before saving.",
             "data": {
               "tracked_users": "Users",
               "tracked_clients": "Clients"
@@ -39,13 +39,16 @@
             "data": {
               "retention_days": "Days to remember IP addresses",
               "provider": "IP location lookup",
-              "account_diagnostics": "Include account security details"
+              "account_diagnostics": "Include account security details",
+              "import_history": "Import addresses from Authenticated"
             },
             "data_description": {
               "retention_days": "An address can trigger a new alert after this many days of inactivity.",
               "provider": "Selecting a provider sends the latest public IP address to that service.",
-              "account_diagnostics": "Show how many accounts are administrators or lack multi-factor authentication. Send account changes to automations."
-            }
+              "account_diagnostics": "Show how many accounts are administrators or lack multi-factor authentication. Send account changes to automations.",
+              "import_history": "Copy previously known IP addresses and timestamps once. Leave off to start with current sessions only."
+            },
+            "description": "Home Assistant users with access to these entities or events may see IP addresses and account names. Recorder and backups can retain this data."
           }
         }
       }
@@ -62,7 +65,7 @@
     "step": {
       "init": {
         "title": "Access monitoring",
-        "description": "Monitor IP addresses used by Home Assistant sessions. Each event shows **Unknown** until it happens for the first time.",
+        "description": "Events show **Unknown** until they first occur. Invalid authentication monitoring requires System Log events (`system_log.fire_event: true`).",
         "data": {
           "enable_notification": "Notify me about new IP addresses"
         },
@@ -72,7 +75,7 @@
         "sections": {
           "exclusions": {
             "name": "Exclusions",
-            "description": "Ignore activity from these sources. Enter one address, network or client ID per line.",
+            "description": "Exclude one address, network or client ID per line. Excluded IPs are removed from remembered addresses. Past event totals remain unchanged.",
             "data": {
               "exclude": "IP addresses and networks",
               "exclude_clients": "Client IDs"
@@ -84,7 +87,7 @@
           },
           "individual": {
             "name": "Individual sensors",
-            "description": "Each selection adds one Last access sensor. Leave both lists empty to track overall activity only.",
+            "description": "Each selection adds one Last access sensor. Deselecting a user or client removes that sensor. Check any automations that use it before saving.",
             "data": {
               "tracked_users": "Users",
               "tracked_clients": "Clients"
@@ -104,7 +107,8 @@
               "retention_days": "An address can trigger a new alert after this many days of inactivity.",
               "provider": "Selecting a provider sends the latest public IP address to that service.",
               "account_diagnostics": "Show how many accounts are administrators or lack multi-factor authentication. Send account changes to automations."
-            }
+            },
+            "description": "Home Assistant users with access to these entities or events may see IP addresses and account names. Recorder and backups can retain this data."
           }
         }
       }

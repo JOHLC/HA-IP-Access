@@ -64,7 +64,8 @@ class MetricsTests(TestCase):
 
     def test_rolling_history_restores_and_drops_expired_data(self):
         history = ObservationHistory({})
-        history.new_sources = [NOW - timedelta(days=8), NOW - timedelta(days=3), NOW]
+        for when in [NOW - timedelta(days=8), NOW - timedelta(days=3), NOW]:
+            history.record_new_source(when)
         history.record_invalid(NOW - timedelta(hours=25))
         history.record_invalid(NOW - timedelta(hours=2))
         history.record_invalid(NOW)
@@ -80,6 +81,24 @@ class MetricsTests(TestCase):
         })
         self.assertEqual(restored.last_ban, history.last_ban)
         self.assertFalse(restored.prune(NOW))
+
+    def test_legacy_rolling_counts_and_bursts(self):
+        history = ObservationHistory({
+            "invalid_auth": [NOW.isoformat(), "bad", (NOW - timedelta(hours=2)).isoformat()],
+            "new_sources": [(NOW - timedelta(days=2)).isoformat(), NOW.isoformat()],
+        })
+        for _ in range(10000):
+            history.record_invalid(NOW)
+            history.values(NOW)
+        self.assertEqual(len(history.serialize()["invalid_auth"]), 2)
+        restored = ObservationHistory(history.serialize())
+        values = restored.values(NOW)
+        self.assertEqual(values["invalid_auth_requests_1h"], 10001)
+        self.assertEqual(values["invalid_auth_requests_24h"], 10002)
+        self.assertEqual(values["new_source_ips_24h"], 1)
+        self.assertEqual(values["new_source_ips_7d"], 2)
+        self.assertEqual(restored.values(NOW + timedelta(minutes=61))["invalid_auth_requests_1h"], 0)
+        self.assertEqual(restored.values(NOW + timedelta(days=1, minutes=1))["invalid_auth_requests_24h"], 0)
 
     def test_inventory_separates_sessions_and_api_tokens(self):
         old = NOW - timedelta(days=31)

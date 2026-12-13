@@ -4,8 +4,9 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN
+from .const import DOMAIN, OBSERVATIONS_KEY
 from .coordinator import IPAccessCoordinator
 
 type IPAccessConfigEntry = ConfigEntry[IPAccessCoordinator]
@@ -57,3 +58,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: IPAccessConfigEntry) ->
         return False
     await entry.runtime_data.async_flush_observations()
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: IPAccessConfigEntry) -> None:
+    """Delete the two private stores only on removal, after unload has flushed writes."""
+    for key in (DOMAIN, OBSERVATIONS_KEY):
+        await Store(hass, 1, key, private=True, atomic_writes=True).async_remove()

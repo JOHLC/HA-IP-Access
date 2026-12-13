@@ -86,49 +86,93 @@ def parse_invalid_auth(data: Mapping, now: datetime) -> tuple[str, datetime] | N
     return address, min(when, now)
 
 
+class _RollingCounts:
+    """One bucket per UTC minute. Recalculate totals only when the minute changes."""
+
+    def __init__(self, value: object, short: timedelta, long: timedelta) -> None:
+        self._short = short // timedelta(minutes=1)
+        self._long = long // timedelta(minutes=1)
+        self._buckets: dict[int, int] = {}
+        self._minute: int | None = None
+        self.recent = self.total = 0
+        if isinstance(value, list):
+            # Versions through 0.6.0 stored a list of individual timestamps.
+            for item in value:
+                if (when := parse_timestamp(item)) is not None:
+                    self.record(when)
+        elif isinstance(value, dict):
+            for key, count in value.items():
+                if (
+                    isinstance(key, str) and key.isdecimal() and len(key) <= 10
+                    and type(count) is int and count > 0
+                ):
+                    self._buckets[int(key)] = count
+
+    def record(self, when: datetime) -> None:
+        minute = int(when.timestamp() // 60)
+        self._buckets[minute] = self._buckets.get(minute, 0) + 1
+        if minute == self._minute:
+            self.recent += 1
+            self.total += 1
+        else:
+            self._minute = None
+
+    def advance(self, now: datetime) -> bool:
+        minute = int(now.timestamp() // 60)
+        if self._minute == minute:
+            return False
+        self._minute = minute
+        old_size = len(self._buckets)
+        self._buckets = {
+            key: count for key, count in self._buckets.items()
+            if minute - self._long <= key <= minute
+        }
+        self.total = sum(self._buckets.values())
+        self.recent = sum(
+            count for key, count in self._buckets.items() if key >= minute - self._short
+        )
+        return len(self._buckets) != old_size
+
+    def serialize(self) -> dict[str, int]:
+        return {str(key): count for key, count in self._buckets.items()}
+
+
 class ObservationHistory:
-    """Persist timestamp counts without retaining invalid-auth request text."""
+    """Persist only rolling counts and the latest warning and ban timestamps."""
 
     def __init__(self, data: Mapping) -> None:
-        self.new_sources = self._load_times(data.get("new_sources"))
-        self.invalid_auth = self._load_times(data.get("invalid_auth"))
+        self.new_sources = _RollingCounts(data.get("new_sources"), DAY, WEEK)
+        self.invalid_auth = _RollingCounts(data.get("invalid_auth"), HOUR, DAY)
         self.last_invalid = parse_timestamp(data.get("last_invalid"))
         self.last_ban = parse_timestamp(data.get("last_ban"))
 
-    @staticmethod
-    def _load_times(value: object) -> list[datetime]:
-        if not isinstance(value, list):
-            return []
-        return sorted(parsed for item in value if (parsed := parse_timestamp(item)) is not None)
-
     def prune(self, now: datetime) -> bool:
-        """Keep only the longest reporting window for each series."""
-        total = len(self.new_sources) + len(self.invalid_auth)
-        self.new_sources = [time for time in self.new_sources if now - WEEK <= time <= now]
-        self.invalid_auth = [time for time in self.invalid_auth if now - DAY <= time <= now]
-        return total != len(self.new_sources) + len(self.invalid_auth)
+        sources_pruned = self.new_sources.advance(now)
+        invalid_pruned = self.invalid_auth.advance(now)
+        return sources_pruned or invalid_pruned
+
+    def record_new_source(self, when: datetime) -> None:
+        self.new_sources.record(when)
 
     def record_invalid(self, when: datetime) -> None:
-        """Record an observed invalid-auth warning."""
-        self.invalid_auth.append(when)
+        self.invalid_auth.record(when)
         if self.last_invalid is None or when > self.last_invalid:
             self.last_invalid = when
 
     def values(self, now: datetime) -> dict[str, int | datetime | None]:
-        """Calculate values for the rolling diagnostics."""
+        self.prune(now)
         return {
-            "new_source_ips_24h": sum(time >= now - DAY for time in self.new_sources),
-            "new_source_ips_7d": len(self.new_sources),
-            "invalid_auth_requests_1h": sum(time >= now - HOUR for time in self.invalid_auth),
-            "invalid_auth_requests_24h": len(self.invalid_auth),
+            "new_source_ips_24h": self.new_sources.recent,
+            "new_source_ips_7d": self.new_sources.total,
+            "invalid_auth_requests_1h": self.invalid_auth.recent,
+            "invalid_auth_requests_24h": self.invalid_auth.total,
             "last_invalid_auth_request": self.last_invalid,
         }
 
     def serialize(self) -> dict:
-        """Return a timestamp-only representation."""
         return {
-            "new_sources": [time.isoformat() for time in self.new_sources],
-            "invalid_auth": [time.isoformat() for time in self.invalid_auth],
+            "new_sources": self.new_sources.serialize(),
+            "invalid_auth": self.invalid_auth.serialize(),
             "last_invalid": self.last_invalid.isoformat() if self.last_invalid else None,
             "last_ban": self.last_ban.isoformat() if self.last_ban else None,
         }
