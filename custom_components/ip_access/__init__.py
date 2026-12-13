@@ -5,7 +5,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from .const import DOMAIN
+from .const import CONF_LEGACY_DIAGNOSTICS, DOMAIN
 from .coordinator import IPAccessCoordinator
 
 type IPAccessConfigEntry = ConfigEntry[IPAccessCoordinator]
@@ -17,6 +17,23 @@ SERVICE_DEVICE = dr.DeviceInfo(
     entry_type=dr.DeviceEntryType.SERVICE,
     configuration_url=f"homeassistant://config/integrations/integration/{DOMAIN}",
 )
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: IPAccessConfigEntry) -> None:
+    """Preserve standalone diagnostic entities for upgrades that already have them."""
+    if entry.version != 1 or entry.minor_version >= 2:
+        return
+
+    registry = er.async_get(hass)
+    if any(
+        entity.unique_id == "known_source_ips"
+        for entity in er.async_entries_for_config_entry(registry, entry.entry_id)
+    ):
+        options = dict(entry.options)
+        options.setdefault(CONF_LEGACY_DIAGNOSTICS, True)
+        hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
+    else:
+        hass.config_entries.async_update_entry(entry, minor_version=2)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: IPAccessConfigEntry) -> bool:

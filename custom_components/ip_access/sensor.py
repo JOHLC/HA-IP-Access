@@ -19,6 +19,7 @@ from .const import (
     CONF_EXCLUDE,
     CONF_EXCLUDE_CLIENTS,
     CONF_GEOLOCATION,
+    CONF_LEGACY_DIAGNOSTICS,
     CONF_NOTIFY,
     CONF_PROVIDER,
     CONF_RETENTION,
@@ -71,19 +72,23 @@ async def async_setup_entry(
 ) -> None:
     """Set up the activity sensor."""
     coordinator = entry.runtime_data
+    settings = entry.data | entry.options
+    legacy_diagnostics = settings.get(CONF_LEGACY_DIAGNOSTICS, False)
     entities: list[SensorEntity] = [
         IPAccessSensor(coordinator),
         IPAccessTimestampSensor(coordinator),
-        SourceTypeSensor(coordinator),
     ]
     entities.extend(
-        DiagnosticSensor(coordinator, description) for description in METRICS
+        DiagnosticSensor(coordinator, description)
+        for description in METRICS
+        if legacy_diagnostics or description.key in CORE_METRIC_ATTRIBUTES
     )
-    if coordinator.account_diagnostics:
-        entities.extend(
-            DiagnosticSensor(coordinator, description) for description in ACCOUNT_METRICS
-        )
-    settings = entry.data | entry.options
+    if legacy_diagnostics:
+        entities.append(SourceTypeSensor(coordinator))
+        if coordinator.account_diagnostics:
+            entities.extend(
+                DiagnosticSensor(coordinator, description) for description in ACCOUNT_METRICS
+            )
     for client in settings.get(CONF_TRACKED_CLIENTS, []):
         entities.append(IPAccessTimestampSensor(coordinator, name=client, client_id=client))
     selected = settings.get(CONF_TRACKED_USERS, [])
@@ -179,7 +184,7 @@ class IPAccessTimestampSensor(CoordinatorEntity[IPAccessCoordinator], SensorEnti
     def extra_state_attributes(self) -> dict | None:
         """Expose source IP and inventory only on explicitly selected subjects."""
         if self._user_id is None and self._client_id is None:
-            return None
+            return _metric_attributes(self.coordinator, ACCESS_ATTRIBUTES)
         activity = self._activity
         values = {"source_ip": activity.ip if activity else None}
         if self._user_id is not None:
@@ -199,6 +204,41 @@ class IPAccessTimestampSensor(CoordinatorEntity[IPAccessCoordinator], SensorEnti
         if self._client_id is not None:
             return data.client_access.get(self._client_id)
         return data.latest
+
+
+ACCESS_ATTRIBUTES = (
+    "issued_sessions",
+    "long_lived_api_tokens",
+    "stale_api_tokens",
+    "newest_session_created",
+    "next_session_expiry",
+    "administrator_accounts",
+    "accounts_without_mfa",
+)
+
+CORE_METRIC_ATTRIBUTES = {
+    "unique_source_ips_24h": (
+        "known_source_ips",
+        "unique_source_ips_7d",
+        "new_source_ips_24h",
+        "new_source_ips_7d",
+    ),
+    "invalid_auth_requests_24h": ("invalid_auth_requests_1h", "last_invalid_auth_request"),
+    "blocked_ip_count": (
+        "ip_banning_enabled", "ban_threshold", "ips_nearing_ban_threshold", "last_ban_added",
+    ),
+}
+
+
+def _metric_attributes(coordinator: IPAccessCoordinator, keys: tuple[str, ...]) -> dict:
+    """Expose related diagnostics as attributes without publishing extra entities."""
+    metrics = coordinator.data.metrics
+    result = {}
+    for key in keys:
+        if key in metrics:
+            value = metrics[key]
+            result[key] = value.isoformat() if isinstance(value, datetime) else value
+    return result
 
 
 METRICS = (
@@ -245,6 +285,7 @@ class DiagnosticSensor(CoordinatorEntity[IPAccessCoordinator], SensorEntity):
     def __init__(self, coordinator: IPAccessCoordinator, description: SensorEntityDescription) -> None:
         super().__init__(coordinator)
         self.entity_description = description
+        self._attr_entity_registry_visible_default = description.key in CORE_METRIC_ATTRIBUTES
         self._attr_unique_id = description.key
         self._attr_name = f"IP Access · {description.name}"
 
@@ -253,12 +294,18 @@ class DiagnosticSensor(CoordinatorEntity[IPAccessCoordinator], SensorEntity):
         """Read the diagnostic's value from the current snapshot."""
         return self.coordinator.data.metrics.get(self.entity_description.key)
 
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        keys = CORE_METRIC_ATTRIBUTES.get(self.entity_description.key)
+        return _metric_attributes(self.coordinator, keys) if keys else None
+
 
 class SourceTypeSensor(CoordinatorEntity[IPAccessCoordinator], SensorEntity):
     """Classify the latest observed address."""
 
     _attr_device_info = SERVICE_DEVICE
     _attr_name = "IP Access · Last source type"
+    _attr_entity_registry_visible_default = False
     _attr_unique_id = "last_source_type"
     _attr_icon = "mdi:ip"
 
