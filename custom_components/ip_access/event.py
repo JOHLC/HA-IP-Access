@@ -4,7 +4,7 @@ from homeassistant.components.event import EventEntity
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import IPAccessConfigEntry
+from . import SERVICE_DEVICE, IPAccessConfigEntry
 from .const import EVENT_DIAGNOSTIC, EVENT_NEW_IP
 
 
@@ -34,6 +34,7 @@ async def async_setup_entry(
 class IPAccessEvent(EventEntity):
     """Expose one group of access events to Home Assistant automations."""
 
+    _attr_device_info = SERVICE_DEVICE
     _attr_icon = "mdi:ip-network-outline"
 
     def __init__(
