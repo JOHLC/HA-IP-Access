@@ -5,12 +5,12 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from .const import CONF_LEGACY_DIAGNOSTICS, DOMAIN
+from .const import DOMAIN
 from .coordinator import IPAccessCoordinator
 
 type IPAccessConfigEntry = ConfigEntry[IPAccessCoordinator]
 
-PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.EVENT]
+PLATFORMS = [Platform.SENSOR, Platform.EVENT]
 SERVICE_DEVICE = dr.DeviceInfo(
     identifiers={(DOMAIN, DOMAIN)},
     name="IP Access",
@@ -20,20 +20,14 @@ SERVICE_DEVICE = dr.DeviceInfo(
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: IPAccessConfigEntry) -> None:
-    """Preserve standalone diagnostic entities for upgrades that already have them."""
-    if entry.version != 1 or entry.minor_version >= 2:
+    """Drop the retired diagnostics switch without changing monitoring settings."""
+    if entry.version != 1 or entry.minor_version >= 3:
         return
-
-    registry = er.async_get(hass)
-    if any(
-        entity.unique_id == "known_source_ips"
-        for entity in er.async_entries_for_config_entry(registry, entry.entry_id)
-    ):
-        options = dict(entry.options)
-        options.setdefault(CONF_LEGACY_DIAGNOSTICS, True)
-        hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
-    else:
-        hass.config_entries.async_update_entry(entry, minor_version=2)
+    data = dict(entry.data)
+    options = dict(entry.options)
+    data.pop("legacy_diagnostics", None)
+    options.pop("legacy_diagnostics", None)
+    hass.config_entries.async_update_entry(entry, data=data, options=options, minor_version=3)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: IPAccessConfigEntry) -> bool:

@@ -14,12 +14,10 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import SERVICE_DEVICE, IPAccessConfigEntry
 from .activity import Activity
-from .config_flow import validate_networks
 from .const import (
     CONF_EXCLUDE,
     CONF_EXCLUDE_CLIENTS,
     CONF_GEOLOCATION,
-    CONF_LEGACY_DIAGNOSTICS,
     CONF_NOTIFY,
     CONF_PROVIDER,
     CONF_RETENTION,
@@ -33,11 +31,12 @@ from .const import (
 from .coordinator import IPAccessCoordinator
 from .metrics import source_type
 from .providers import PROVIDERS
+from .settings import networks
 
 PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
     {
         probatio.Optional(CONF_NOTIFY, default=True): cv.boolean,
-        probatio.Optional(CONF_EXCLUDE, default=list): probatio.All(cv.ensure_list, [cv.string], validate_networks),
+        probatio.Optional(CONF_EXCLUDE, default=list): probatio.All(cv.ensure_list, [cv.string], probatio.Coerce(networks)),
         probatio.Optional(CONF_EXCLUDE_CLIENTS, default=list): probatio.All(cv.ensure_list, [cv.string]),
         probatio.Optional(CONF_PROVIDER, default=DEFAULT_PROVIDER): probatio.In(PROVIDERS),
         probatio.Optional(CONF_GEOLOCATION, default=False): cv.boolean,
@@ -73,22 +72,11 @@ async def async_setup_entry(
     """Set up the activity sensor."""
     coordinator = entry.runtime_data
     settings = entry.data | entry.options
-    legacy_diagnostics = settings.get(CONF_LEGACY_DIAGNOSTICS, False)
     entities: list[SensorEntity] = [
         IPAccessSensor(coordinator),
         IPAccessTimestampSensor(coordinator),
+        *(DiagnosticSensor(coordinator, description) for description in METRICS),
     ]
-    entities.extend(
-        DiagnosticSensor(coordinator, description)
-        for description in METRICS
-        if legacy_diagnostics or description.key in CORE_METRIC_ATTRIBUTES
-    )
-    if legacy_diagnostics:
-        entities.append(SourceTypeSensor(coordinator))
-        if coordinator.account_diagnostics:
-            entities.extend(
-                DiagnosticSensor(coordinator, description) for description in ACCOUNT_METRICS
-            )
     for client in settings.get(CONF_TRACKED_CLIENTS, []):
         entities.append(IPAccessTimestampSensor(coordinator, name=client, client_id=client))
     selected = settings.get(CONF_TRACKED_USERS, [])
@@ -105,9 +93,10 @@ class IPAccessSensor(CoordinatorEntity[IPAccessCoordinator], SensorEntity):
     """Show the latest token activity and its source IP."""
 
     _attr_device_info = SERVICE_DEVICE
-    _attr_name = "Last observed Home Assistant access"
+    _attr_has_entity_name = True
+    _attr_name = "Last source IP"
     _attr_unique_id = SENSOR_OBJECT_ID
-    _attr_icon = "mdi:lock-alert"
+    _attr_icon = "mdi:ip-network"
 
     @property
     def suggested_object_id(self) -> str:
@@ -150,6 +139,7 @@ class IPAccessTimestampSensor(CoordinatorEntity[IPAccessCoordinator], SensorEnti
     """Show the latest timestamp overall or for a selected account."""
 
     _attr_device_info = SERVICE_DEVICE
+    _attr_has_entity_name = True
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_icon = "mdi:clock-outline"
 
@@ -164,14 +154,14 @@ class IPAccessTimestampSensor(CoordinatorEntity[IPAccessCoordinator], SensorEnti
         super().__init__(coordinator)
         self._user_id = user_id
         self._client_id = client_id
-        self._attr_name = "IP Access · Last access"
+        self._attr_name = "Last access"
         self._attr_unique_id = "last_access"
         if client_id is not None:
             suffix = sha256(client_id.encode()).hexdigest()
-            self._attr_name = f"IP Access · Last access · {name}"
+            self._attr_name = f"Last access for {name}"
             self._attr_unique_id = f"last_access_client_{suffix}"
         elif user_id is not None:
-            self._attr_name = f"IP Access · Last access · {name or 'Unnamed user'}"
+            self._attr_name = f"Last access for {name or 'Unnamed user'}"
             self._attr_unique_id = f"last_access_{user_id}"
 
     @property
@@ -242,79 +232,33 @@ def _metric_attributes(coordinator: IPAccessCoordinator, keys: tuple[str, ...]) 
 
 
 METRICS = (
-    SensorEntityDescription(key="known_source_ips", name="Known source IPs", icon="mdi:ip-network"),
-    SensorEntityDescription(key="unique_source_ips_24h", name="Unique source IPs · 24h"),
-    SensorEntityDescription(key="unique_source_ips_7d", name="Unique source IPs · 7d"),
-    SensorEntityDescription(key="new_source_ips_24h", name="New source IPs · 24h"),
-    SensorEntityDescription(key="new_source_ips_7d", name="New source IPs · 7d"),
-    SensorEntityDescription(key="invalid_auth_requests_1h", name="Invalid-auth requests · 1h"),
-    SensorEntityDescription(key="invalid_auth_requests_24h", name="Invalid-auth requests · 24h"),
     SensorEntityDescription(
-        key="last_invalid_auth_request", name="Last invalid-auth request",
-        device_class=SensorDeviceClass.TIMESTAMP,
+        key="unique_source_ips_24h", name="Unique source IPs (24h)", icon="mdi:ip-network-outline",
+    ),
+    SensorEntityDescription(
+        key="invalid_auth_requests_24h", name="Invalid auth requests (24h)", icon="mdi:shield-alert",
     ),
     SensorEntityDescription(key="blocked_ip_count", name="Blocked IP count", icon="mdi:shield-lock"),
-    SensorEntityDescription(
-        key="last_ban_added", name="Last ban added", device_class=SensorDeviceClass.TIMESTAMP,
-    ),
-    SensorEntityDescription(key="ban_threshold", name="Ban threshold"),
-    SensorEntityDescription(key="ips_nearing_ban_threshold", name="IPs nearing ban threshold"),
-    SensorEntityDescription(key="issued_sessions", name="Issued sessions"),
-    SensorEntityDescription(key="long_lived_api_tokens", name="Long-lived API tokens"),
-    SensorEntityDescription(key="stale_api_tokens", name="Stale API tokens"),
-    SensorEntityDescription(
-        key="newest_session_created", name="Newest session created",
-        device_class=SensorDeviceClass.TIMESTAMP,
-    ),
-    SensorEntityDescription(
-        key="next_session_expiry", name="Next session expiry",
-        device_class=SensorDeviceClass.TIMESTAMP,
-    ),
-)
-ACCOUNT_METRICS = (
-    SensorEntityDescription(key="administrator_accounts", name="Administrator accounts"),
-    SensorEntityDescription(key="accounts_without_mfa", name="Accounts without MFA"),
 )
 
 
 class DiagnosticSensor(CoordinatorEntity[IPAccessCoordinator], SensorEntity):
-    """Expose a read-only count, setting, or timestamp."""
+    """Expose a count and its related details."""
 
     _attr_device_info = SERVICE_DEVICE
+    _attr_has_entity_name = True
 
     def __init__(self, coordinator: IPAccessCoordinator, description: SensorEntityDescription) -> None:
         super().__init__(coordinator)
         self.entity_description = description
-        self._attr_entity_registry_visible_default = description.key in CORE_METRIC_ATTRIBUTES
         self._attr_unique_id = description.key
-        self._attr_name = f"IP Access · {description.name}"
 
     @property
-    def native_value(self) -> int | datetime | None:
+    def native_value(self) -> int | None:
         """Read the diagnostic's value from the current snapshot."""
         return self.coordinator.data.metrics.get(self.entity_description.key)
 
     @property
     def extra_state_attributes(self) -> dict | None:
-        keys = CORE_METRIC_ATTRIBUTES.get(self.entity_description.key)
-        return _metric_attributes(self.coordinator, keys) if keys else None
-
-
-class SourceTypeSensor(CoordinatorEntity[IPAccessCoordinator], SensorEntity):
-    """Classify the latest observed address."""
-
-    _attr_device_info = SERVICE_DEVICE
-    _attr_name = "IP Access · Last source type"
-    _attr_entity_registry_visible_default = False
-    _attr_unique_id = "last_source_type"
-    _attr_icon = "mdi:ip"
-
-    @property
-    def native_value(self) -> str | None:
-        latest = self.coordinator.data.latest
-        return source_type(latest.ip)[1] if latest else None
-
-    @property
-    def extra_state_attributes(self) -> dict | None:
-        latest = self.coordinator.data.latest
-        return {"ip_family": source_type(latest.ip)[0]} if latest else None
+        keys = CORE_METRIC_ATTRIBUTES[self.entity_description.key]
+        return _metric_attributes(self.coordinator, keys)
