@@ -30,7 +30,9 @@ jobs:
         with:
           python-version: "3.14"
       - run: python -m pip install homeassistant==2026.12.2 pytest-homeassistant==2026.12.2
-      - run: python -m pytest -q -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function tests/integration
+      # Initialize Core's httpx alias before pytest discovers third-party plugins.
+      - run: >-
+          python -c "import homeassistant, pytest, sys; sys.exit(pytest.main())" -q -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function tests/integration
 
   hassfest:
     runs-on: ubuntu-latest
