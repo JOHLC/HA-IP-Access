@@ -54,7 +54,7 @@ async def setup(hass):
 async def test_clean_install(hass):
     entry = await setup(hass)
     names = ids(hass, entry)
-    assert len(names) == 8
+    assert len(names) == 9
     assert (
         names["last_successful_authentication"]
         == "sensor.ip_access_last_successful_authentication"
@@ -86,13 +86,13 @@ async def test_deselected_user_cleanup(hass, hass_admin_user):
     await hass.async_block_till_done()
     assert entry.options["exclude"] == ["192.0.2.0/24"]
     assert entry.state == ConfigEntryState.LOADED
-    assert len(ids(hass, entry)) == 9
+    assert len(ids(hass, entry)) == 10
     flow = await options.async_init(entry.entry_id)
     await options.async_configure(flow["flow_id"], form())
     await hass.async_block_till_done()
     assert not entry.options["tracked_users"]
     assert not entry.options["exclude"]
-    assert len(ids(hass, entry)) == 8, (
+    assert len(ids(hass, entry)) == 9, (
         "Deselected sensor remains in the entity registry"
     )
 
@@ -117,7 +117,7 @@ async def test_upgrade(hass, minor):
         entry.data["exclude"] == ["192.0.2.0/24"]
         and not entry.options["enable_notification"]
     )
-    assert len(ids(hass, entry)) == 8
+    assert len(ids(hass, entry)) == 9
 
 
 async def test_events(hass):
@@ -336,7 +336,7 @@ async def test_client_deselection_and_account_outage(hass, hass_admin_user):
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     original = ids(hass, entry)
-    assert len(original) == 10
+    assert len(original) == 11
     with patch.object(type(hass.auth), "async_get_users", AsyncMock(return_value=[])):
         options = hass.config_entries.options
         flow = await options.async_init(entry.entry_id)

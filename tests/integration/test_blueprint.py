@@ -1,6 +1,7 @@
 """Run the blueprint with real IP Access entities and a simulated phone."""
 
 import asyncio
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -355,4 +356,164 @@ async def test_full_preview(hass):
     await hass.async_block_till_done()
     assert calls[0].data["title"] == "IP Access · Test notification"
     assert "Example only" in calls[0].data["message"]
-    assert "📍 Toronto" in calls[0].data["message"]
+    assert "Previously recognized IP" in calls[0].data["message"]
+
+
+def observed_session(key, ip, *, kind="normal", client="test-app"):
+    now = dt.utcnow()
+    return SimpleNamespace(
+        id=key,
+        token_type=kind,
+        client_id=client,
+        expire_at=None,
+        created_at=now,
+        last_used_at=now,
+        last_used_ip=ip,
+    )
+
+
+async def poll_sessions(hass, entry, *tokens):
+    user = SimpleNamespace(
+        id="private-id",
+        name="Test account",
+        is_active=True,
+        system_generated=False,
+        refresh_tokens={t.id: t for t in tokens},
+    )
+    with patch.object(hass.auth, "async_get_users", return_value=[user]):
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+
+
+async def test_successful_sign_in_and_refresh(hass):
+    calls, _, entry = await setup_alerts(hass, LOOKUPS, details="full")
+    first = observed_session("private-key", "1.1.1.1")
+    with (
+        patch(MODULE + ".async_lookup", return_value=GEO) as provider,
+        patch(MODULE + ".socket.gethostbyaddr", return_value=("host.example", [], [])),
+    ):
+        await poll_sessions(hass, entry, first)
+        assert len(calls) == 1
+        payload = calls[0].data
+        assert payload["title"] == "IP Access · Successful sign-in"
+        assert payload["message"].splitlines() == [
+            "👤 Test account",
+            "🌐 1.1.1.1 (host.example)",
+            "📍 Toronto, Ontario, Canada",
+            "🏢 Example ISP · AS12345",
+            "🕐 " + dt.as_local(first.created_at).strftime("%I:%M %p"),
+            "🆕 New source IP",
+        ]
+        event = hass.states.get("event.ip_access_new_session_created")
+        assert event.attributes["new_ip"] is True
+        assert event.attributes["created_at"] == first.created_at.isoformat()
+        assert hass.states.get("event.ip_access_new_source_ip").attributes[
+            "new_session"
+        ]
+        for private in ("private-key", "private-id", "test-app"):
+            assert private not in str(payload) + str(event.attributes)
+        first.last_used_at = dt.utcnow()
+        await poll_sessions(hass, entry, first)
+        assert len(calls) == 1
+        second = observed_session("second", first.last_used_ip)
+        await poll_sessions(hass, entry, first, second)
+        assert len(calls) == 2
+        assert "✅ Previously recognized IP" in calls[-1].data["message"]
+        assert calls[-1].data["title"] == "IP Access · Successful sign-in"
+        assert calls[0].data["data"]["tag"] != calls[-1].data["data"]["tag"]
+        provider.assert_awaited_once()
+        await poll_sessions(hass, entry, second)
+        assert len(calls) == 2
+
+
+@pytest.mark.parametrize("level", ["private", "ip", "account", "full"])
+async def test_local_session_privacy(hass, level):
+    calls, _, entry = await setup_alerts(
+        hass, LOOKUPS, details=level, events=["new_session_created"]
+    )
+    with (
+        patch(MODULE + ".async_lookup") as provider,
+        patch(MODULE + ".socket.gethostbyaddr", return_value=("OFFICE-PC", [], [])),
+    ):
+        await poll_sessions(hass, entry, observed_session("one", "10.0.0.8"))
+        provider.assert_not_called()
+    assert len(calls) == 1
+    payload = str(calls[0].data)
+    assert ("Test account" in payload) == (level in ("account", "full"))
+    assert ("10.0.0.8" in payload) == (level != "private")
+    assert ("OFFICE-PC" in payload) == (level == "full")
+    assert ("Local network" in payload) == (level == "full")
+    assert ("🕐" in payload) == (level == "full")
+
+
+async def test_source_only_subscription(hass):
+    calls, _, entry = await setup_alerts(hass, details="full", events=["new_source_ip"])
+    await poll_sessions(hass, entry, observed_session("one", IP))
+    assert len(calls) == 1
+    assert calls[0].data["title"] == "IP Access · New source IP"
+
+
+async def test_session_exclusions_and_baseline(hass):
+    calls, _, entry = await setup_alerts(
+        hass,
+        {"exclude": ["10.0.0.0/8"], "exclude_clients": ["excluded"]},
+        events=["new_session_created"],
+        details="full",
+    )
+    old = observed_session("old", IP)
+    old.created_at -= timedelta(days=1)
+    await poll_sessions(
+        hass,
+        entry,
+        old,
+        observed_session("private", "10.0.0.5"),
+        observed_session("client", IP, client="excluded"),
+        observed_session("api", IP, kind="long_lived_access_token"),
+        observed_session("unused", None),
+    )
+    assert not calls
+    old.last_used_ip = "192.0.2.22"
+    old.last_used_at = dt.utcnow()
+    await poll_sessions(hass, entry, old)
+    assert not calls
+    assert hass.states.get("event.ip_access_new_session_created").state == "unknown"
+
+
+async def test_two_sessions_during_one_poll(hass):
+    calls, _, entry = await setup_alerts(hass, details="full")
+    await poll_sessions(
+        hass, entry, observed_session("a", IP), observed_session("b", IP)
+    )
+    assert len(calls) == 2
+    assert all(call.data["title"] == "IP Access · Successful sign-in" for call in calls)
+    assert len({call.data["data"]["tag"] for call in calls}) == 2
+
+
+async def test_existing_session_does_not_alert_after_reload(hass):
+    calls, _, entry = await setup_alerts(hass, details="full")
+    token = observed_session("before-reload", IP)
+    user = SimpleNamespace(
+        id="existing",
+        name="Sample",
+        is_active=True,
+        system_generated=False,
+        refresh_tokens={token.id: token},
+    )
+    with patch.object(hass.auth, "async_get_users", return_value=[user]):
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert not calls
+        token.last_used_at = dt.utcnow()
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+        assert not calls
+    assert hass.states.get("event.ip_access_new_session_created").state == "unknown"
+
+
+async def test_new_ip_alert_survives_missing_session_entity(hass):
+    calls, _, _ = await setup_alerts(hass, details="full")
+    hass.states.async_remove("event.ip_access_new_session_created")
+    hass.bus.async_fire(EVENT_NEW_IP, {"ip": IP, "new_session": True})
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+    assert calls[0].data["title"] == "IP Access · New source IP"

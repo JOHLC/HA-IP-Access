@@ -6,6 +6,7 @@ from ipaddress import ip_address, ip_network
 import logging
 
 from homeassistant.auth import EVENT_USER_ADDED, EVENT_USER_REMOVED, EVENT_USER_UPDATED
+from homeassistant.auth.models import TOKEN_TYPE_NORMAL
 from homeassistant.components import persistent_notification
 from homeassistant.components.system_log.const import EVENT_SYSTEM_LOG
 from homeassistant.config_entries import ConfigEntry
@@ -108,6 +109,7 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
         self._history: ActivityHistory
         self._observations: ObservationHistory
         self._inventory: dict[str, Session] | None = None
+        self._inventory_at: datetime | None = None
         self._bans: dict[str, datetime] | None = None
         self._enricher = AddressEnricher(
             hass, self._provider if self._geolocation else None,
@@ -158,7 +160,12 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
         previous = self._history.sessions
         old_history = self._history.known
         now = dt_util.utcnow()
+        # Capture the inventory and source metadata together, before yielding.
+        inventory = record_inventory(users, self._clients, now)
         snapshot, new_ips = self._history.update(sessions, now)
+        sign_ins = self._publish_sign_ins(inventory, sessions, {row.ip for row in new_ips})
+        self._inventory_at = now
+        diagnostics = self._inventory_and_ban_metrics(inventory, now)
         for old, current in source_changes(previous, sessions):
             self._publish(
                 "source_ip_changed",
@@ -169,7 +176,7 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
             )
         for activity in new_ips:
             self._observations.record_new_source(now)
-            self._publish_new_ip(activity)
+            self._publish_new_ip(activity, new_session=activity in sign_ins)
         if new_ips:
             self._diagnostic_store.async_delay_save(self._observations.serialize, 10)
         if snapshot.latest and self._geolocation:
@@ -180,8 +187,6 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
         if previous is None or old_history != self._history.known:
             await self._store.async_save(self._serialize_history())
 
-        inventory = record_inventory(users, self._clients, now)
-        diagnostics = self._inventory_and_ban_metrics(inventory, now)
         if self.account_diagnostics:
             active = [user for user in users if user.is_active and not user.system_generated]
             diagnostics["administrator_accounts"] = sum(user.is_admin for user in active)
@@ -224,6 +229,36 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
         address = ip_address(value)
         normalized = ip_address(normalize_ip(value))
         return any(address in network or normalized in network for network in self._networks)
+
+    @callback
+    def _publish_sign_ins(
+        self,
+        inventory: dict[str, Session],
+        sessions: dict[str, Activity],
+        new_ips: set[str],
+    ) -> set[Activity]:
+        """Report newly issued normal sessions with observed, eligible activity."""
+        sign_ins: set[Activity] = set()
+        if self._inventory is None or self._inventory_at is None:
+            return sign_ins
+        for key, session in inventory.items():
+            if (
+                key in self._inventory
+                or session.kind != TOKEN_TYPE_NORMAL
+                or session.created_at < self._inventory_at
+                or key not in sessions
+            ):
+                continue
+            activity = sessions[key]
+            self._publish(
+                "new_session_created",
+                ip=activity.ip,
+                username=activity.username,
+                created_at=session.created_at.isoformat(),
+                new_ip=activity.ip in new_ips,
+            )
+            sign_ins.add(activity)
+        return sign_ins
 
     @callback
     def _inventory_and_ban_metrics(self, inventory: dict[str, Session], now: datetime) -> dict:
@@ -342,11 +377,16 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
         }
 
     @callback
-    def _publish_new_ip(self, activity: Activity) -> None:
+    def _publish_new_ip(self, activity: Activity, *, new_session: bool = False) -> None:
         used_at = activity.used_at.isoformat()
         self._publish_address(
             EVENT_NEW_IP,
-            {"ip": activity.ip, "username": activity.username, "last_used_at": used_at},
+            {
+                "ip": activity.ip,
+                "username": activity.username,
+                "last_used_at": used_at,
+                "new_session": new_session,
+            },
         )
         if self._notify:
             persistent_notification.async_create(

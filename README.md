@@ -31,11 +31,11 @@ For manual installation, copy `custom_components/ip_access` from this repository
 2. Import the blueprint and create an automation. Choose the IP Access service and your phone.
 3. Choose which events to receive and whether to include IP addresses or account names. Save and use **Run actions** to send a test without generating a security event.
 
-By default, the automation reports new sources, invalid authentication requests and IP bans added or removed. It listens to the three event entities on the selected service. It ignores ordinary session refreshes from known addresses. Invalid request alerts require [System Log events](#invalid-authentication-monitoring).
+The blueprint reports successful sign-ins, new sources, invalid authentication requests and IP bans added or removed. To update an existing automation, install IP Access 0.8.0 or later, re-import the blueprint, and select **Successful sign-in (new session)** under **Send alerts for**. If both sign-in and new-source alerts are selected, a sign-in from a new IP sends one combined phone notification. The separate Home Assistant events and persistent new-IP notification still work. Invalid request alerts require [System Log events](#invalid-authentication-monitoring).
 
-Tap an alert to open the IP Access device or use **System logs** to investigate in Home Assistant. On Android, repeated invalid requests update one notification and alert once while it remains visible. Full details groups these alerts by IP so a different source can still get your attention. Phone alerts are independent of the built-in persistent notifications. The blueprint defaults to event-only messages. If you enable details, the phone can display IP addresses and, for new sources, the account name.
+Tap an alert to open the IP Access device or use **System logs** to investigate in Home Assistant. On Android, repeated invalid requests update one notification and alert once while it remains visible. Full details groups these alerts by IP so a different source can still get your attention. Phone alerts are independent of the built-in persistent notifications. The blueprint defaults to event-only messages. If you enable details, the phone can display IP addresses and, for new sessions and new sources, the account name.
 
-With IP Access 0.7.0 or later, re-import the blueprint and choose **Full details**. Under **Configure → History and privacy**, turn on **Look up addresses for access alerts** for reverse DNS and select an **IP location lookup** provider for public addresses. Both are optional. Tap **Run actions** to preview the layout with fictional data.
+Choose **Full details** for the richest messages. Under **Configure → History and privacy**, turn on **Look up addresses for access alerts** for reverse DNS and select an **IP location lookup** provider for public addresses. Both are optional. Tap **Run actions** to preview the layout with fictional data.
 
 > **IP Access · Sign-in request rejected**<br>
 > 🌐 203.0.113.42<br>
@@ -49,9 +49,21 @@ A local source might appear as **🏠 Local network · OFFICE-PC (192.168.1.25)*
 
 Attempts count invalid authentication warnings from that IP, including the current request. These can include expired tokens. The warning does not identify an account or explain why authentication failed. The sensor still counts all monitored sources.
 
+### Successful sign-ins
+
+> **IP Access · Successful sign-in**<br>
+> 👤 Sample account<br>
+> 🏠 Local network · OFFICE-PC (192.168.1.25)<br>
+> 🕐 12:40 AM<br>
+> ✅ Previously recognized IP
+
+A successful sign-in means IP Access observed a newly issued normal session for an active human account with an eligible source IP. Home Assistant can issue sessions without a manual password entry. Routine refreshes and long-lived API tokens do not trigger this alert. The time is the session creation time in Home Assistant’s time zone. A recognized IP has appeared in retained history for any account. It does not establish that a device is trusted.
+
+The first poll after setup or reload establishes a baseline. Checks run once per minute, so brief sessions between polls can be missed and the observed IP may have changed since sign-in. The event stores the latest observation. Home Assistant Recorder can retain past events according to its settings.
+
 ## Entities
 
-IP Access groups five sensors and three events under one Home Assistant service device. Individual timestamp sensors are added only when you select users or clients.
+IP Access groups five sensors and four events under one Home Assistant service device. Individual timestamp sensors are added only when you select users or clients.
 
 | Entity | State and additional details |
 | --- | --- |
@@ -60,6 +72,7 @@ IP Access groups five sensors and three events under one Home Assistant service 
 | Unique source IPs (24h) | The number of distinct source addresses in the past day. Attributes include the 7-day distinct count, recent new-IP counts, and retained address count. The 7-day distinct count is unavailable if retention is configured for less than seven days. |
 | Invalid auth requests (24h) | The number of Core invalid-auth warnings observed in the past day, with the 1-hour count and latest warning time as attributes. Requires `system_log.fire_event: true`. |
 | Blocked IP count | The number of active Core bans. Attributes show whether IP banning is enabled, the threshold, sources within one to three attempts of that threshold, and the latest recorded ban time. |
+| New session created | Event for each observed sign-in with the account name, creation time, IP, address history status and optional network details. |
 | New source IP | Event for a newly observed source address. |
 | Invalid auth detected | Event for an observed Core invalid-auth warning, including warnings about rejected or expired credentials. |
 | IP ban changed | Event when IP Access observes Core add or remove an IP ban. |
@@ -73,11 +86,11 @@ To enable these events, set `fire_event: true` under `system_log:` in Home Assis
 
 ### Why do events show Unknown?
 
-Each [Home Assistant event entity](https://www.home-assistant.io/integrations/event/#event-states) shows the last time that particular event occurred. **Unknown** means there is no recorded timestamp yet. For example, the first scan can find 11 distinct IPs without producing a single new-IP alert. Subsequent access from an unfamiliar IP updates **New source IP**. The other two events update independently when Home Assistant reports an invalid authentication request or a ban changes.
+Each [Home Assistant event entity](https://www.home-assistant.io/integrations/event/#event-states) shows the last time that particular event occurred. **Unknown** means there is no recorded timestamp yet. For example, the first scan can find 11 distinct IPs without producing a single new-IP alert. Subsequent access from an unfamiliar IP updates **New source IP**. The other events update independently when a session is created, authentication fails or a ban changes.
 
-The `ip_access_new_ip` bus event includes `ip`, `username`, and `last_used_at`. The `ip_access_diagnostic` bus event includes the `kind` for IP changes, invalid-auth warnings, ban and session changes, and optional account changes. Use the bus event for diagnostics without a dedicated event entity. The first poll establishes a baseline without sending new-IP, session, or ban alerts.
+The `ip_access_new_ip` bus event includes `ip`, `username`, and `last_used_at`. The `ip_access_diagnostic` bus event includes the `kind` for IP changes, invalid-auth warnings, ban and session changes, and optional account changes. Use the bus event for diagnostics without a dedicated event entity. The first poll establishes a baseline without sending new-IP, session, or ban alerts. The `new_session_created` diagnostic includes `created_at`, `ip`, `username` and `new_ip`. Aggregate session changes remain available separately.
 
-Address events include `network_scope` (public, local or special). Monitored addresses also include `source_invalid_auth_requests_1h`. Optional lookups apply to new sources, source changes, invalid authentication and IP ban changes. They can supply `hostname`, `city`, `region`, `country`, `network_organization`, `asn` and `timezone`. Excluded addresses skip lookups even for ban changes.
+Address events include `network_scope` (public, local or special). Monitored addresses also include `source_invalid_auth_requests_1h`. Optional lookups apply to new sessions, new sources, source changes, invalid authentication and IP ban changes. They can supply `hostname`, `city`, `region`, `country`, `network_organization`, `asn` and `timezone`. Excluded addresses skip lookups even for ban changes.
 
 New-source and invalid-auth counts reflect observations collected since those features were enabled. IP and session changes are based on observations across polls. A removed session may have expired or been revoked. A stale API token has gone unused for at least 30 days, measured from creation if it has never been used.
 
