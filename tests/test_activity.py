@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock
 
-from activity import Activity, ActivityHistory, async_read_activity, latest_access_by_user, load_history
+from activity import Activity, ActivityHistory, async_read_activity, latest_activity_by_key, load_history
 
 NOW = datetime(2026, 12, 12, 16, tzinfo=UTC)
 IP = "192.0.2.10"
@@ -101,8 +101,12 @@ class PerUserActivityTests(TestCase):
             Activity(IP, NOW + timedelta(seconds=3), "Third user", "c"),
             Activity(IP, NOW, "No account recorded"),
         ]
-        self.assertEqual(
-            latest_access_by_user(rows, {"a", "b", "missing"}),
-            {"a": latest_a, "b": latest_b},
+        selected = {"a", "b", "missing"}
+        result = latest_activity_by_key(
+            (row.user_id, row) for row in rows if row.user_id in selected
         )
-        self.assertEqual(latest_access_by_user(rows, set()), {})
+        self.assertEqual(result, {"a": rows[0], "b": rows[2]})
+        self.assertEqual(
+            latest_activity_by_key((("client-one", rows[1]), ("client-one", rows[0]), (None, rows[2]))),
+            {"client-one": rows[0]},
+        )

@@ -1,6 +1,9 @@
 {
   "domain": "ip_access",
   "name": "IP Access",
+  "after_dependencies": [
+    "system_log"
+  ],
   "categories": [
     "security_safety.locks_access"
   ],
@@ -9,6 +12,7 @@
   ],
   "config_flow": true,
   "dependencies": [
+    "http",
     "persistent_notification"
   ],
   "documentation": "https://github.com/JOHLC/HA-IP-Access#readme",
@@ -16,5 +20,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/JOHLC/HA-IP-Access/issues",
   "single_config_entry": true,
-  "version": "0.3.0"
+  "version": "0.4.0"
 }

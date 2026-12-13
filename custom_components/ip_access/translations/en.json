@@ -33,7 +33,9 @@
           "enable_geolocation": "Enable external IP geolocation",
           "provider": "Geolocation provider",
           "retention_days": "Days to remember an IP",
-          "tracked_users": "Users with individual last access sensors"
+          "tracked_users": "Users with individual last access sensors",
+          "tracked_clients": "Clients with individual last access sensors",
+          "account_diagnostics": "Show account security diagnostics and account changes"
         }
       }
     },

@@ -41,5 +41,8 @@ async def async_lookup(
         "country": data.get("country_name") or data.get("country"),
         "region": data.get("subdivision_1_name") or data.get("region"),
         "city": data.get("city_name") or data.get("city"),
+        "network_organization": data.get("org") or data.get("organization"),
+        "asn": data.get("asn"),
+        "timezone": data.get("timezone"),
     }
     return {key: value for key, value in fields.items() if isinstance(value, str)}

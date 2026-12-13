@@ -25,7 +25,8 @@ class ProviderTests(IsolatedAsyncioTestCase):
         response.status = 200
         response.json = AsyncMock(return_value=["not", "an", "object"])
         self.assertEqual(await async_lookup(session, "1.1.1.1", "ipapi"), {})
-        response.json.return_value = {"country_name": "Example", "region": 42}
+        response.json.return_value = {"country_name": "Example", "region": 42, "asn": "AS64500", "org": "Example network"}
         self.assertEqual(
-            await async_lookup(session, "1.1.1.1", "ipapi"), {"country": "Example"}
+            await async_lookup(session, "1.1.1.1", "ipapi"),
+            {"country": "Example", "asn": "AS64500", "network_organization": "Example network"},
         )

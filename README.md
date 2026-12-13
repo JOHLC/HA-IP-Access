@@ -28,9 +28,21 @@ For manual installation, copy `custom_components/ip_access` from this repository
 | Last observed Home Assistant access | Latest observed source IP. The legacy ID is `sensor.last_successful_authentication`. |
 | IP Access · Last access | Timestamp of the latest observed access, suitable for dashboard cards. |
 | IP Access · New source IP | Timestamp and details of the latest unfamiliar source IP observation. Use this event entity in an automation. |
-| IP Access · Last access · *User* | Latest activity timestamp for an account you select in the integration's options. Account sensors are optional. |
+| IP Access · Last access · *User* | Latest activity timestamp for a selected account, with the source IP and session counts. Account sensors are optional. |
 
 The `ip_access_new_ip` event is also available on Home Assistant's event bus. It contains `ip`, `username`, and `last_used_at`, with one event for each unfamiliar address observed. An automation can trigger on either the event entity or the bus event. The first poll after startup establishes a baseline without sending alerts.
+
+## Additional diagnostics
+
+| Area | Entities and behavior |
+| --- | --- |
+| Source history | **Known source IPs**, **Unique source IPs · 24h / 7d**, **New source IPs · 24h / 7d**, **Last source type**, and **Source IP changed**. Counts use observed activity. New-source counts start collecting when this version is installed. The 7-day distinct count is unavailable when the configured retention window is shorter than seven days. An IP change requires the same session to be eligible in two consecutive polls. |
+| Per-client access | Select client IDs in the options to add their own **Last access** timestamp. The entity includes its latest source IP. |
+| Invalid authentication | **Invalid-auth requests · 1h / 24h**, **Last invalid-auth request**, and **Invalid auth detected**. Set `system_log.fire_event: true` in Home Assistant to use these. They count Core's observed invalid-auth warnings, which include rejected or expired client credentials. Rolling history starts when monitoring is enabled; only timestamps are persisted. |
+| Enforcement | **Blocked IP count**, **Last ban added**, **IP ban changed**, **IP banning enabled**, **Ban threshold**, and **IPs nearing ban threshold**. These read Home Assistant's live ban manager. Nearing the threshold means one to three counted attempts remain. An inactive automatic threshold shows as unknown. Changes while the integration is offline are not replayed. |
+| Session inventory | **Issued sessions**, **Long-lived API tokens**, **Stale API tokens**, **Newest session created**, **Session changed**, and **Next session expiry**. Stale means unused for 30 days or more, based on creation time if the token has never been used. Session counts exclude system accounts and configured excluded clients. An issued session can exist while its client is disconnected. Expiry and revocation can both cause a session to disappear. |
+| Account security | Enable **Show account security diagnostics and account changes** to add **Administrator accounts**, **Accounts without MFA**, and **Account changed**. Counts cover active non-system accounts. The event describes Core account additions, updates, and removals without exposing account IDs. |
+| Proxy and network details | **Source matches trusted proxy** checks the observed IP against Core's configured ranges. It does not identify the full forwarded chain. If optional geolocation supplies them, the latest source IP also includes network organization, ASN, and timezone as attributes. |
 
 ## Options and privacy
 
@@ -46,4 +58,4 @@ The IP is whatever Home Assistant recorded. For reverse proxies, consult [Home A
 
 On Python 3.14 with `aiohttp` installed, run `PYTHONPATH=custom_components/ip_access python -m unittest discover -s tests -v`. GitHub Actions also runs Home Assistant's manifest validator and the Marketplace/HACS repository validator.
 
-IP Access is based on [Authenticated](https://github.com/custom-components/authenticated) and the [rarosalion fork](https://github.com/rarosalion/authenticated). It retains the original [MIT license](LICENSE).
+IP Access is a rewrite of the installed integration in the tradition of [Authenticated](https://github.com/custom-components/authenticated) by Joakim Sørensen (@ludeeus). It can import Authenticated's known-IP history and retains the original [MIT notice](LICENSE).

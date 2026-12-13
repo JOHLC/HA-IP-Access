@@ -8,7 +8,7 @@ from .coordinator import IPAccessCoordinator
 
 type IPAccessConfigEntry = ConfigEntry[IPAccessCoordinator]
 
-PLATFORMS = [Platform.SENSOR, Platform.EVENT]
+PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.EVENT]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: IPAccessConfigEntry) -> bool:
@@ -25,4 +25,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: IPAccessConfigEntry) -> 
 
 async def async_unload_entry(hass: HomeAssistant, entry: IPAccessConfigEntry) -> bool:
     """Unload the integration."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
+    await entry.runtime_data.async_flush_observations()
+    return True
