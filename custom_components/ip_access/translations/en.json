@@ -2,20 +2,57 @@
   "config": {
     "step": {
       "user": {
-        "title": "Monitor Home Assistant access",
-        "description": "Observe session activity and detect new source IPs. Geolocation sends public IPs to the selected provider when enabled.",
+        "title": "Access monitoring",
+        "description": "Monitor IP addresses used by Home Assistant sessions. Each event shows **Unknown** until it happens for the first time.",
         "data": {
-          "enable_notification": "Show a persistent notification for each new IP",
-          "exclude": "Excluded IP addresses or CIDR ranges",
-          "exclude_clients": "Excluded Home Assistant client IDs",
-          "enable_geolocation": "Enable external IP geolocation",
-          "provider": "Geolocation provider",
-          "retention_days": "Days to remember an IP"
+          "enable_notification": "Notify me about new IP addresses"
+        },
+        "data_description": {
+          "enable_notification": "Show a notification in Home Assistant. The first scan learns existing addresses quietly."
+        },
+        "sections": {
+          "exclusions": {
+            "name": "Exclusions",
+            "description": "Ignore activity from these sources. Enter one address, network or client ID per line.",
+            "data": {
+              "exclude": "IP addresses and networks",
+              "exclude_clients": "Client IDs"
+            },
+            "data_description": {
+              "exclude": "For example, 192.168.1.5 or 192.168.1.0/24.",
+              "exclude_clients": "Use the exact client ID shown under Individual sensors."
+            }
+          },
+          "individual": {
+            "name": "Individual sensors",
+            "description": "Each selection adds one Last access sensor. Leave both lists empty to track overall activity only.",
+            "data": {
+              "tracked_users": "Users",
+              "tracked_clients": "Clients"
+            },
+            "data_description": {
+              "tracked_clients": "A client ID can represent an app used by several people."
+            }
+          },
+          "privacy": {
+            "name": "History and privacy",
+            "data": {
+              "retention_days": "Days to remember IP addresses",
+              "provider": "IP location lookup",
+              "account_diagnostics": "Include account security details"
+            },
+            "data_description": {
+              "retention_days": "An address can trigger a new alert after this many days of inactivity.",
+              "provider": "Selecting a provider sends the latest public IP address to that service.",
+              "account_diagnostics": "Show how many accounts are administrators or lack multi-factor authentication. Send account changes to automations."
+            }
+          }
         }
       }
     },
     "error": {
-      "invalid_network": "Enter valid IP addresses or CIDR ranges, one per line."
+      "invalid_network": "Check IP addresses and networks under Exclusions. Enter one valid IP address or CIDR network per line.",
+      "excluded_client": "A client cannot be excluded and have an individual sensor. Remove it from one of the two lists."
     },
     "abort": {
       "already_configured": "IP Access is already configured."
@@ -24,27 +61,57 @@
   "options": {
     "step": {
       "init": {
-        "title": "Access monitoring options",
-        "description": "Changes take effect after the integration reloads.",
+        "title": "Access monitoring",
+        "description": "Monitor IP addresses used by Home Assistant sessions. Each event shows **Unknown** until it happens for the first time.",
         "data": {
-          "enable_notification": "Show a persistent notification for each new IP",
-          "exclude": "Excluded IP addresses or CIDR ranges",
-          "exclude_clients": "Excluded Home Assistant client IDs",
-          "enable_geolocation": "Enable external IP geolocation",
-          "provider": "Geolocation provider",
-          "retention_days": "Days to remember an IP",
-          "tracked_users": "Users with individual last access sensors",
-          "tracked_clients": "Clients with individual last access sensors",
-          "account_diagnostics": "Show account security diagnostics and account changes",
-          "legacy_diagnostics": "Provide legacy standalone diagnostic entities"
+          "enable_notification": "Notify me about new IP addresses"
         },
         "data_description": {
-          "legacy_diagnostics": "Keep older standalone diagnostic entities available for existing automations and dashboards. The core sensors still include their diagnostic attributes either way."
+          "enable_notification": "Show a notification in Home Assistant. The first scan learns existing addresses quietly."
+        },
+        "sections": {
+          "exclusions": {
+            "name": "Exclusions",
+            "description": "Ignore activity from these sources. Enter one address, network or client ID per line.",
+            "data": {
+              "exclude": "IP addresses and networks",
+              "exclude_clients": "Client IDs"
+            },
+            "data_description": {
+              "exclude": "For example, 192.168.1.5 or 192.168.1.0/24.",
+              "exclude_clients": "Use the exact client ID shown under Individual sensors."
+            }
+          },
+          "individual": {
+            "name": "Individual sensors",
+            "description": "Each selection adds one Last access sensor. Leave both lists empty to track overall activity only.",
+            "data": {
+              "tracked_users": "Users",
+              "tracked_clients": "Clients"
+            },
+            "data_description": {
+              "tracked_clients": "A client ID can represent an app used by several people."
+            }
+          },
+          "privacy": {
+            "name": "History and privacy",
+            "data": {
+              "retention_days": "Days to remember IP addresses",
+              "provider": "IP location lookup",
+              "account_diagnostics": "Include account security details"
+            },
+            "data_description": {
+              "retention_days": "An address can trigger a new alert after this many days of inactivity.",
+              "provider": "Selecting a provider sends the latest public IP address to that service.",
+              "account_diagnostics": "Show how many accounts are administrators or lack multi-factor authentication. Send account changes to automations."
+            }
+          }
         }
       }
     },
     "error": {
-      "invalid_network": "Enter valid IP addresses or CIDR ranges, one per line."
+      "invalid_network": "Check IP addresses and networks under Exclusions. Enter one valid IP address or CIDR network per line.",
+      "excluded_client": "A client cannot be excluded and have an individual sensor. Remove it from one of the two lists."
     }
   }
 }

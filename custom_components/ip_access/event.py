@@ -5,7 +5,7 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import SERVICE_DEVICE, IPAccessConfigEntry
-from .const import CONF_LEGACY_DIAGNOSTICS, EVENT_DIAGNOSTIC, EVENT_NEW_IP
+from .const import EVENT_DIAGNOSTIC, EVENT_NEW_IP
 
 
 async def async_setup_entry(
@@ -19,20 +19,6 @@ async def async_setup_entry(
         IPAccessEvent("invalid_auth_detected", "Invalid auth detected", ("invalid_auth_detected",)),
         IPAccessEvent("ip_ban_changed", "IP ban changed", ("ip_ban_added", "ip_ban_removed")),
     ]
-    if entry.options.get(CONF_LEGACY_DIAGNOSTICS, False):
-        entities.extend(
-            [
-                IPAccessEvent("source_ip_changed", "Source IP changed", ("source_ip_changed",)),
-                IPAccessEvent("session_changed", "Session changed", ("session_added", "session_removed")),
-            ]
-        )
-        if entry.runtime_data.account_diagnostics:
-            entities.append(
-                IPAccessEvent(
-                    "account_changed", "Account changed",
-                    ("account_added", "account_updated", "account_removed"),
-                )
-            )
     async_add_entities(entities)
 
 
@@ -40,15 +26,13 @@ class IPAccessEvent(EventEntity):
     """Expose one group of access events to Home Assistant automations."""
 
     _attr_device_info = SERVICE_DEVICE
+    _attr_has_entity_name = True
     _attr_icon = "mdi:ip-network-outline"
 
     def __init__(
         self, key: str, name: str, kinds: tuple[str, ...], bus_event: str = EVENT_DIAGNOSTIC
     ) -> None:
-        self._attr_name = f"IP Access · {name}"
-        self._attr_entity_registry_visible_default = key in {
-            "new_source_ip", "invalid_auth_detected", "ip_ban_changed",
-        }
+        self._attr_name = name
         self._attr_unique_id = key
         self._attr_event_types = list(kinds)
         self._bus_event = bus_event
