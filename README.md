@@ -23,6 +23,18 @@ For manual installation, copy `custom_components/ip_access` from this repository
 
 <!-- ha-marketplace:exclude-end -->
 
+## Phone alerts
+
+[Import the IP Access phone alerts blueprint](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FJOHLC%2FHA-IP-Access%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fip_access_notifications.yaml) · [View the YAML](https://github.com/JOHLC/HA-IP-Access/blob/main/blueprints/automation/ip_access_notifications.yaml)
+
+1. Set up IP Access and register your phone in the Home Assistant Companion app.
+2. Import the blueprint and create an automation. Choose the IP Access service and your phone.
+3. Choose which events to receive and whether to include IP addresses or account names. Save and use **Run actions** to send a test without generating a security event.
+
+By default, the automation reports new sources, invalid authentication requests and IP bans added or removed. It listens to the three event entities on the selected service. It ignores ordinary session refreshes from known addresses. Invalid request alerts require [System Log events](#invalid-authentication-monitoring).
+
+Tap an alert to open the IP Access device. On Android, repeated invalid requests update one notification and alert once while it remains visible. Phone alerts are independent of the built-in persistent notifications. The blueprint defaults to event-only messages. If you enable details, the phone can display IP addresses and, for new sources, the account name.
+
 ## Entities
 
 IP Access groups five sensors and three events under one Home Assistant service device. Individual timestamp sensors are added only when you select users or clients.
