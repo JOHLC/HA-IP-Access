@@ -1,0 +1,118 @@
+blueprint:
+  name: IP Access phone alerts
+  description: >-
+    Notify a Home Assistant Companion app when IP Access sees a new source,
+    an invalid authentication request, or a change to an IP ban.
+    Tap the notification to open the IP Access device. Run actions sends a test.
+    Invalid requests require System Log events (system_log.fire_event enabled).
+  domain: automation
+  author: JOHLC
+  source_url: https://github.com/JOHLC/HA-IP-Access/blob/main/blueprints/automation/ip_access_notifications.yaml
+  homeassistant:
+    min_version: "2026.12.2"
+  input:
+    ip_access_device:
+      name: IP Access
+      description: Select the IP Access service that provides the three event entities.
+      selector:
+        device:
+          filter:
+            integration: ip_access
+    phone:
+      name: Phone to notify
+      selector:
+        device:
+          filter:
+            integration: mobile_app
+    events:
+      name: Send alerts for
+      description: Select at least one event. Session refreshes do not trigger alerts on their own.
+      default:
+        - new_source_ip
+        - invalid_auth_detected
+        - ip_ban_added
+        - ip_ban_removed
+      selector:
+        select:
+          multiple: true
+          mode: list
+          options:
+            - label: New source IP
+              value: new_source_ip
+            - label: Invalid authentication request
+              value: invalid_auth_detected
+            - label: IP ban added
+              value: ip_ban_added
+            - label: IP ban removed
+              value: ip_ban_removed
+    details:
+      name: Notification details
+      description: >-
+        Details may appear on a lock screen. Account names are available only
+        for new sources. Invalid requests can come from expired app credentials.
+      default: private
+      selector:
+        select:
+          mode: dropdown
+          options:
+            - label: Event only
+              value: private
+            - label: Include IP address
+              value: ip
+            - label: Include IP address and account name
+              value: account
+
+mode: queued
+max: 20
+
+triggers:
+  - trigger: event.received
+    target:
+      device_id: !input ip_access_device
+    options:
+      event_type: !input events
+
+actions:
+  - alias: Read the triggering event or prepare a manual test
+    variables:
+      access_device: !input ip_access_device
+      details: !input details
+      kind: >-
+        {{ trigger.to_state.attributes.get('event_type') if trigger is defined
+           and trigger.to_state is defined and trigger.to_state is not none else 'test' }}
+      source_ip: >-
+        {{ trigger.to_state.attributes.get('ip') if kind != 'test' and details != 'private' else none }}
+      account: >-
+        {{ trigger.to_state.attributes.get('username') if kind == 'new_source_ip'
+           and details == 'account' else none }}
+  - alias: Send one phone notification and open the IP Access device on tap
+    domain: mobile_app
+    type: notify
+    device_id: !input phone
+    title: >-
+      IP Access · {{ {'new_source_ip': 'New source IP',
+                      'invalid_auth_detected': 'Invalid authentication',
+                      'ip_ban_added': 'IP ban added',
+                      'ip_ban_removed': 'IP ban removed',
+                      'test': 'Test notification'}[kind] }}
+    message: >-
+      {% if kind == 'new_source_ip' %}
+        Home Assistant saw activity from {{ source_ip or 'a new IP address' }}{% if account %} for {{ account | striptags | trim | truncate(60, true) }}{% endif %}.
+      {% elif kind == 'invalid_auth_detected' %}
+        Home Assistant rejected a request{% if source_ip %} from {{ source_ip }}{% endif %}. An expired app token can cause this.
+      {% elif kind == 'ip_ban_added' %}
+        Home Assistant blocked {{ source_ip or 'an IP address' }}.
+      {% elif kind == 'ip_ban_removed' %}
+        Home Assistant removed the ban on {{ source_ip or 'an IP address' }}.
+      {% else %}
+        Your IP Access phone alerts are set up. Tap to view IP Access.
+      {% endif %}
+    data:
+      clickAction: "/config/devices/device/{{ access_device }}"
+      url: "/config/devices/device/{{ access_device }}"
+      group: ip_access
+      channel: IP Access
+      tag: >-
+        ip-access-{{ this.entity_id }}-{{ kind }}{{ '-' ~ trigger.to_state.state if kind in
+        ['new_source_ip', 'ip_ban_added', 'ip_ban_removed'] else '' }}
+      alert_once: "{{ kind == 'invalid_auth_detected' }}"
