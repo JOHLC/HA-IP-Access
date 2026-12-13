@@ -50,7 +50,8 @@ blueprint:
       description: >-
         Details may appear on a lock screen. Account names are available only
         for new sources. Full details add the reported client, host, route and
-        recent invalid request counts when available (IP Access 0.6.2 or later).
+        hourly attempts from this IP. For location and reverse DNS, enable address
+        lookups under History and privacy in IP Access 0.7.0 or later.
       default: private
       selector:
         select:
@@ -89,7 +90,7 @@ actions:
         {{ trigger.to_state.attributes.get('username') if kind == 'new_source_ip'
            and details in ['account', 'full'] else none }}
       info: >-
-        {{ dict(trigger.to_state.attributes) if kind == 'invalid_auth_detected'
+        {{ dict(trigger.to_state.attributes) if kind != 'test'
            and details == 'full' else {} }}
   - alias: Send one phone notification and open the IP Access device on tap
     domain: mobile_app
@@ -104,34 +105,47 @@ actions:
                       'ip_ban_removed': 'IP ban removed',
                       'test': 'Test notification'}[kind] }}
     message: |-
-      {%- if kind == 'new_source_ip' -%}
+      {%- if kind == 'test' and details == 'full' -%}
+        Example only · No sign-in was attempted
+        🌐 203.0.113.42
+        📍 Toronto, Ontario, Canada
+        🏢 Example ISP · AS12345
+        💻 Edge 158 on Windows
+        🔗 /auth/login_flow/…
+        ⚠️ 3 attempts in the last hour
+      {%- elif details == 'full' and source_ip -%}
+        {%- set host = info.get('hostname') -%}
+        {%- set scope = info.get('network_scope') -%}
+        {%- set local = scope == 'local' -%}
+        {%- set source = ('🏠 Local network · ' if local else '🌐 ' if scope == 'public' else '🔹 ')
+           ~ (host ~ ' (' ~ source_ip ~ ')' if host and local else
+              source_ip ~ (' (' ~ host ~ ')' if host else '')) -%}
+        {%- set location = [info.get('city'), info.get('region'), info.get('country')]
+           | select | unique | join(', ') if not local else '' -%}
+        {%- set network = [info.get('network_organization'), info.get('asn')]
+           | select | join(' · ') if not local else '' -%}
+        {%- set agent = [info.get('client'), info.get('operating_system')] | select | join(' on ') -%}
+        {%- set route = info.get('request_path') -%}
+        {%- set count = info.get('source_invalid_auth_requests_1h') -%}
+        {%- set attempts = ('1 attempt' if count == 1 else count ~ ' attempts')
+             if kind == 'invalid_auth_detected' else
+             ('1 rejected request' if count == 1 else count ~ ' rejected requests') -%}
+        {{ [source,
+            '👤 ' ~ (account | striptags | trim | truncate(60, true)) if account else '',
+            '📍 ' ~ location if location else '',
+            '🏢 ' ~ network if network else '',
+            '💻 ' ~ agent if agent else '',
+            '🔗 ' ~ route if route else '',
+            '⚠️ ' ~ attempts ~ ' in the last hour' if count is number and count > 0 else '']
+           | select | join('\n') }}
+      {%- elif kind == 'new_source_ip' -%}
         Home Assistant saw activity from {{ source_ip or 'a new IP address' }}{% if account %} for {{ account | striptags | trim | truncate(60, true) }}{% endif %}.
       {%- elif kind == 'invalid_auth_detected' -%}
-        {%- set host = info.get('hostname') -%}
-        {%- set client = info.get('client') -%}
-        {%- set os = info.get('operating_system') -%}
-        {%- set route = info.get('request_path') -%}
-        {%- set hour = info.get('invalid_auth_requests_1h') -%}
-        {%- set day = info.get('invalid_auth_requests_24h') -%}
-        {%- set source = host ~ ' (' ~ source_ip ~ ')' if host and source_ip else source_ip -%}
-        {%- set agent = [client, os] | select | join(' on ') -%}
-        {%- set request = [agent, route] | select | join(' · ') -%}
-        {%- set totals = 'All sources · ' ~ hour ~ ' in 1h · ' ~ day ~ ' in 24h'
-            if hour is number and day is number else '' -%}
-        {%- if not request and not host and not totals -%}
-          Home Assistant rejected a request{% if source_ip %} from {{ source_ip }}{% endif %}.
-        {%- else -%}
-          {{ [source or 'Home Assistant rejected a request.', request, totals] | select | join('\n') }}
-        {%- endif -%}
+        Home Assistant rejected a request{% if source_ip %} from {{ source_ip }}{% endif %}.
       {%- elif kind == 'ip_ban_added' -%}
         Home Assistant blocked {{ source_ip or 'an IP address' }}.
       {%- elif kind == 'ip_ban_removed' -%}
         Home Assistant removed the ban on {{ source_ip or 'an IP address' }}.
-      {%- elif details == 'full' -%}
-        Example only · No sign-in was attempted
-        OFFICE-PC (192.0.2.17)
-        Edge 158 on Windows · /auth/login_flow/…
-        All sources · 1 in 1h · 3 in 24h
       {%- else -%}
         Your IP Access phone alerts are set up. Tap to view IP Access.
       {%- endif -%}
@@ -151,5 +165,6 @@ actions:
       channel: IP Access
       tag: >-
         ip-access-{{ this.entity_id }}-{{ kind }}{{ '-' ~ trigger.to_state.state if kind in
-        ['new_source_ip', 'ip_ban_added', 'ip_ban_removed'] else '' }}
+        ['new_source_ip', 'ip_ban_added', 'ip_ban_removed'] else
+        '-' ~ (source_ip | sha256) if kind == 'invalid_auth_detected' and details == 'full' and source_ip else '' }}
       alert_once: "{{ kind == 'invalid_auth_detected' }}"

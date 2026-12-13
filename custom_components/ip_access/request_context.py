@@ -52,9 +52,8 @@ def _client(agent: str) -> str | None:
     return None
 
 
-def request_context(host: str, suffix: str, address: str) -> dict[str, str]:
-    """Avoid persisting raw URLs, user agents or arbitrary text from the log."""
-    result = {}
+def valid_hostname(host: str, address: str) -> str | None:
+    """Accept a DNS name, excluding literal IP fallback values."""
     host = host.removesuffix(".")
     if (
         host != address
@@ -64,8 +63,15 @@ def request_context(host: str, suffix: str, address: str) -> dict[str, str]:
         try:
             ip_address(host)
         except ValueError:
-            result["hostname"] = host
+            return host
+    return None
 
+
+def request_context(host: str, suffix: str, address: str) -> dict[str, str]:
+    """Avoid persisting raw URLs, user agents or arbitrary text from the log."""
+    result = {}
+    if hostname := valid_hostname(host, address):
+        result["hostname"] = hostname
     if not (match := _REQUEST.fullmatch(suffix)):
         return result
     path = match[1].partition("?")[0].partition("#")[0]

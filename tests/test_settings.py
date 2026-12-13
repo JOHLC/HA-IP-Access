@@ -31,6 +31,7 @@ class SettingsTests(TestCase):
         defaults = from_form(values, {})
         self.assertFalse(defaults["enable_geolocation"])
         self.assertFalse(defaults["account_diagnostics"])
+        self.assertFalse(defaults["event_lookups"])
         self.assertEqual(defaults["tracked_users"], [])
         self.assertEqual(defaults["tracked_clients"], [])
 
@@ -40,6 +41,7 @@ class SettingsTests(TestCase):
             "exclude": ["192.0.2.0/24", "2001:db8::/64"],
             "exclude_clients": ["example"],
             "enable_geolocation": True,
+            "event_lookups": True,
             "provider": "extreme",
             "retention_days": 125,
             "tracked_users": ["alice"],

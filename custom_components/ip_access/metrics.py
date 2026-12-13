@@ -1,14 +1,17 @@
 """Pure calculations for IP Access observations and diagnostics."""
 
+from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from ipaddress import ip_address, ip_network
 import re
 
 from .activity import Activity, IPHistory, normalize_ip, parse_timestamp
 from .request_context import request_context
 
+MAX_SOURCES = 2048
 DAY = timedelta(days=1)
 WEEK = timedelta(days=7)
 HOUR = timedelta(hours=1)
@@ -148,25 +151,62 @@ class _RollingCounts:
         return {str(key): count for key, count in self._buckets.items()}
 
 
+def _source_key(ip: str) -> str:
+    return sha256(normalize_ip(ip).encode()).hexdigest()
+
+
 class ObservationHistory:
     """Persist only rolling counts and the latest warning and ban timestamps."""
 
     def __init__(self, data: Mapping) -> None:
         self.new_sources = _RollingCounts(data.get("new_sources"), DAY, WEEK)
         self.invalid_auth = _RollingCounts(data.get("invalid_auth"), HOUR, DAY)
+        self._sources: OrderedDict[str, _RollingCounts] = OrderedDict()
+        self._minute: int | None = None
+        sources = data.get("invalid_by_source")
+        if isinstance(sources, dict):
+            for key, buckets in sources.items():
+                if isinstance(key, str) and re.fullmatch("[0-9a-f]{64}", key):
+                    self._sources[key] = _RollingCounts(buckets, HOUR, HOUR)
+                    if len(self._sources) > MAX_SOURCES:
+                        self._sources.popitem(last=False)
         self.last_invalid = parse_timestamp(data.get("last_invalid"))
         self.last_ban = parse_timestamp(data.get("last_ban"))
 
     def prune(self, now: datetime) -> bool:
         sources_pruned = self.new_sources.advance(now)
         invalid_pruned = self.invalid_auth.advance(now)
+        minute = int(now.timestamp() // 60)
+        if self._minute != minute:
+            self._minute = minute
+            for key, counts in list(self._sources.items()):
+                if counts.advance(now):
+                    invalid_pruned = True
+                if not counts.total:
+                    del self._sources[key]
+                    invalid_pruned = True
         return sources_pruned or invalid_pruned
 
     def record_new_source(self, when: datetime) -> None:
         self.new_sources.record(when)
 
-    def record_invalid(self, when: datetime) -> None:
+    def source_count(self, ip: str, now: datetime) -> int:
+        """Count observed warnings for this source only, including the current one."""
+        if counts := self._sources.get(_source_key(ip)):
+            counts.advance(now)
+            return counts.total
+        return 0
+
+    def record_invalid(self, when: datetime, ip: str | None = None) -> None:
         self.invalid_auth.record(when)
+        if ip:
+            key = _source_key(ip)
+            if key not in self._sources:
+                self._sources[key] = _RollingCounts({}, HOUR, HOUR)
+            self._sources.move_to_end(key)
+            self._sources[key].record(when)
+            if len(self._sources) > MAX_SOURCES:
+                self._sources.popitem(last=False)
         if self.last_invalid is None or when > self.last_invalid:
             self.last_invalid = when
 
@@ -184,6 +224,9 @@ class ObservationHistory:
         return {
             "new_sources": self.new_sources.serialize(),
             "invalid_auth": self.invalid_auth.serialize(),
+            "invalid_by_source": {
+                key: counts.serialize() for key, counts in self._sources.items()
+            },
             "last_invalid": self.last_invalid.isoformat() if self.last_invalid else None,
             "last_ban": self.last_ban.isoformat() if self.last_ban else None,
         }

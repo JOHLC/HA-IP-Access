@@ -22,6 +22,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import (
     CONF_ACCOUNT_DIAGNOSTICS,
+    CONF_EVENT_LOOKUPS,
     CONF_EXCLUDE,
     CONF_EXCLUDE_CLIENTS,
     CONF_IMPORT_HISTORY,
@@ -111,6 +112,9 @@ def _form(values: dict, users: list, errors: dict, offer_import: bool) -> probat
                     probatio.Required(
                         CONF_PROVIDER, default=privacy[CONF_PROVIDER]
                     ): SelectSelector(SelectSelectorConfig(options=providers)),
+                    probatio.Required(
+                        CONF_EVENT_LOOKUPS, default=privacy.get(CONF_EVENT_LOOKUPS, False)
+                    ): BooleanSelector(),
                     probatio.Required(
                         CONF_ACCOUNT_DIAGNOSTICS, default=privacy[CONF_ACCOUNT_DIAGNOSTICS]
                     ): BooleanSelector(),

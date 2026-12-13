@@ -1,6 +1,8 @@
 """Run the blueprint with real IP Access entities and a simulated phone."""
 
+import asyncio
 from pathlib import Path
+from unittest.mock import patch
 from types import SimpleNamespace
 
 import pytest
@@ -9,9 +11,11 @@ from homeassistant.components.blueprint import Blueprint, BlueprintInputs
 from homeassistant.components.system_log.const import EVENT_SYSTEM_LOG
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt
 from homeassistant.util.yaml.loader import load_yaml
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 
+from custom_components.ip_access.activity import Activity
 from custom_components.ip_access.const import DOMAIN, EVENT_DIAGNOSTIC, EVENT_NEW_IP
 
 FILE = (
@@ -22,9 +26,14 @@ PHONE = "a" * 32
 IP = "192.0.2.17"
 
 
-async def setup_alerts(hass, **options):
+async def setup_alerts(hass, integration=None, **options):
     entry = MockConfigEntry(
-        domain=DOMAIN, unique_id=DOMAIN, title="IP Access", version=1, minor_version=3
+        domain=DOMAIN,
+        options=integration or {},
+        unique_id=DOMAIN,
+        title="IP Access",
+        version=1,
+        minor_version=3,
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -159,10 +168,191 @@ async def test_invalid_request_context(hass, details):
     if details == "full":
         assert payload["title"] == "IP Access · Sign-in request rejected"
         assert payload["message"].splitlines() == [
-            f"OFFICE-PC.example ({IP})",
-            "Edge 158 on Windows · /auth/login_flow/…",
-            "All sources · 1 in 1h · 1 in 24h",
+            f"🔹 {IP} (OFFICE-PC.example)",
+            "💻 Edge 158 on Windows",
+            "🔗 /auth/login_flow/…",
+            "⚠️ 1 attempt in the last hour",
         ]
     else:
         for detail in ("OFFICE-PC", "Edge", "Windows", "login_flow", "All sources"):
             assert detail not in str(payload)
+
+
+LOOKUPS = {"event_lookups": True, "enable_geolocation": True, "provider": "ipapi"}
+MODULE = "custom_components.ip_access.enrichment"
+GEO = {
+    "city": "Toronto",
+    "region": "Ontario",
+    "country": "Canada",
+    "network_organization": "Example ISP",
+    "asn": "AS12345",
+}
+
+
+def warning(hass, ip, hostname=None):
+    hass.bus.async_fire(
+        EVENT_SYSTEM_LOG,
+        {
+            "name": "homeassistant.components.http.ban",
+            "level": "WARNING",
+            "message": (
+                f"Login attempt or request with invalid authentication from {hostname or ip} ({ip}). "
+                "Requested URL: '/auth/login_flow/secret'. "
+                "(Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/158.0.0.0 Edg/158.0.0.0)"
+            ),
+        },
+    )
+
+
+async def test_full_event_context(hass):
+    hass.data["system_log"] = SimpleNamespace(fire_event=True)
+    calls, _, entry = await setup_alerts(hass, LOOKUPS, details="full")
+    public = "1.1.1.1"
+    with (
+        patch(MODULE + ".async_lookup", return_value=GEO) as provider,
+        patch(
+            MODULE + ".socket.gethostbyaddr", return_value=("isp.example.", [], [])
+        ) as dns,
+    ):
+        warning(hass, public)
+        warning(hass, public)
+        await hass.async_block_till_done()
+        assert len(calls) == 2
+        warning(hass, "10.0.0.1", "OFFICE-PC.example")
+        await hass.async_block_till_done()
+        assert (
+            calls[-1].data["message"].splitlines()[0]
+            == "🏠 Local network · OFFICE-PC.example (10.0.0.1)"
+        )
+        assert "Toronto" not in str(calls[-1].data)
+        assert calls[-1].data["data"]["tag"] != calls[0].data["data"]["tag"]
+        warning(hass, public)
+        await hass.async_block_till_done()
+        assert calls[-1].data["data"]["tag"] == calls[0].data["data"]["tag"]
+        assert calls[-1].data["message"].splitlines() == [
+            "🌐 1.1.1.1 (isp.example)",
+            "📍 Toronto, Ontario, Canada",
+            "🏢 Example ISP · AS12345",
+            "💻 Edge 158 on Windows",
+            "🔗 /auth/login_flow/…",
+            "⚠️ 3 attempts in the last hour",
+        ]
+        assert (
+            hass.states.get("event.ip_access_invalid_auth_detected").attributes[
+                "invalid_auth_requests_1h"
+            ]
+            == 4
+        )
+
+        coordinator = entry.runtime_data
+        coordinator._publish_new_ip(
+            Activity(public, dt.utcnow(), "Test account", "example")
+        )
+        await hass.async_block_till_done()
+        assert "👤 Test account" in calls[-1].data["message"]
+        assert "Toronto" in calls[-1].data["message"]
+        diagnostics = []
+        hass.bus.async_listen(EVENT_DIAGNOSTIC, diagnostics.append)
+        for kind in ("ip_ban_added", "ip_ban_removed", "source_ip_changed"):
+            coordinator._publish(kind, ip=public)
+            await hass.async_block_till_done()
+            assert diagnostics[-1].data["kind"] == kind
+            assert diagnostics[-1].data["network_organization"] == "Example ISP"
+            if kind != "source_ip_changed":
+                assert "Example ISP" in calls[-1].data["message"]
+        assert len(calls) == 7
+        provider.assert_awaited_once()
+        dns.assert_called_once_with(public)
+
+
+async def test_lookup_privacy(hass):
+    calls, _, entry = await setup_alerts(
+        hass, {**LOOKUPS, "exclude": ["8.8.8.0/24"]}, details="full"
+    )
+    with (
+        patch(MODULE + ".async_lookup") as provider,
+        patch(
+            MODULE + ".socket.gethostbyaddr", return_value=("printer.local", [], [])
+        ) as dns,
+    ):
+        warning(hass, "::ffff:10.0.0.2")
+        await hass.async_block_till_done()
+        assert "Local network · printer.local (10.0.0.2)" in calls[-1].data["message"]
+        warning(hass, "8.8.8.8")
+        entry.runtime_data._publish("ip_ban_added", ip="::ffff:8.8.8.8")
+        await hass.async_block_till_done()
+        assert len(calls) == 2
+        assert "printer" not in calls[-1].data["message"]
+        provider.assert_not_called()
+        dns.assert_called_once_with("10.0.0.2")
+
+
+@pytest.mark.parametrize(
+    "options", [{"enable_geolocation": True}, {"event_lookups": True}]
+)
+async def test_separate_lookup_options(hass, options):
+    calls, _, _ = await setup_alerts(hass, options, details="full")
+    with (
+        patch(MODULE + ".async_lookup") as provider,
+        patch(MODULE + ".socket.gethostbyaddr", side_effect=OSError) as dns,
+    ):
+        warning(hass, "1.1.1.1")
+        await hass.async_block_till_done()
+        provider.assert_not_called()
+        assert dns.call_count == int(options.get("event_lookups", False))
+        assert calls[0].data["message"].startswith("🌐 1.1.1.1\n")
+
+
+async def test_slow_provider_keeps_dns(hass):
+    calls, _, _ = await setup_alerts(hass, LOOKUPS, details="full")
+
+    async def slow(*args):
+        await asyncio.sleep(10)
+
+    with (
+        patch(MODULE + ".TIMEOUT", 0.1),
+        patch(MODULE + ".async_lookup", side_effect=slow),
+        patch(MODULE + ".socket.gethostbyaddr", return_value=("host.example", [], [])),
+    ):
+        warning(hass, "1.1.1.1")
+        await hass.async_block_till_done()
+        assert len(calls) == 1
+        assert "host.example" in calls[0].data["message"]
+        assert "1 attempt" in calls[0].data["message"]
+
+
+async def test_slow_dns_and_rate_limit_keep_alerts(hass):
+    calls, _, _ = await setup_alerts(hass, LOOKUPS, details="full")
+
+    async def slow_dns(*args):
+        await asyncio.sleep(10)
+
+    with (
+        patch(MODULE + ".TIMEOUT", 0.05),
+        patch(MODULE + ".MAX_LOOKUPS_PER_MINUTE", 1),
+        patch(MODULE + ".async_lookup", return_value=GEO) as provider,
+        patch(MODULE + ".AddressEnricher._reverse", side_effect=slow_dns),
+    ):
+        warning(hass, "1.1.1.1")
+        await hass.async_block_till_done()
+        assert "Toronto" in calls[-1].data["message"]
+        warning(hass, "8.8.8.8")
+        await hass.async_block_till_done()
+        assert len(calls) == 2
+        assert "8.8.8.8" in calls[-1].data["message"]
+        assert "Toronto" not in calls[-1].data["message"]
+        provider.assert_awaited_once()
+
+
+async def test_full_preview(hass):
+    calls, _, _ = await setup_alerts(hass, details="full")
+    await hass.services.async_call(
+        "automation",
+        "trigger",
+        {"entity_id": "automation.ip_access_test"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert calls[0].data["title"] == "IP Access · Test notification"
+    assert "Example only" in calls[0].data["message"]
+    assert "📍 Toronto" in calls[0].data["message"]

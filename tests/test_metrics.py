@@ -81,6 +81,20 @@ class MetricsTests(TestCase):
                 }, NOW)
                 self.assertEqual(result.details, expected)
 
+    def test_source_windows_are_independent_and_expire(self):
+        history = ObservationHistory({})
+        history.record_invalid(NOW, "10.0.0.1")
+        history.record_invalid(NOW, "::ffff:10.0.0.1")
+        history.record_invalid(NOW, "10.0.0.2")
+        saved = history.serialize()
+        self.assertNotIn("10.0.0.", str(saved))
+        restored = ObservationHistory(saved)
+        self.assertEqual(restored.source_count("10.0.0.1", NOW), 2)
+        self.assertEqual(restored.source_count("10.0.0.2", NOW), 1)
+        self.assertTrue(restored.prune(NOW + timedelta(minutes=61)))
+        self.assertFalse(restored.serialize()["invalid_by_source"])
+        self.assertEqual(restored.invalid_auth.total, 3)
+
     def test_rolling_history_restores_and_drops_expired_data(self):
         history = ObservationHistory({})
         for when in [NOW - timedelta(days=8), NOW - timedelta(days=3), NOW]:

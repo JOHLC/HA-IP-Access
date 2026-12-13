@@ -1,6 +1,7 @@
 """Optional public-IP geolocation."""
 
-from ipaddress import ip_address
+from ipaddress import ip_address, ip_network
+import re
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
@@ -11,12 +12,31 @@ PROVIDERS = {
 }
 
 
+_LAN_NETWORKS = tuple(
+    ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+)
+
+
+def network_scope(ip: str) -> str:
+    """Keep special-use and scoped addresses out of provider queries."""
+    address = ip_address(ip)
+    if "%" in ip:
+        return "special"
+    if getattr(address, "ipv4_mapped", None):
+        address = address.ipv4_mapped
+    if any(address in net for net in _LAN_NETWORKS) or address.is_link_local or address.is_loopback:
+        return "local"
+    if address.is_global and not address.is_multicast and not address.is_reserved:
+        return "public"
+    return "special"
+
+
 async def async_lookup(
     session: ClientSession, ip: str, provider: str
 ) -> dict[str, str]:
     """Return optional geolocation for a public unicast address."""
     address = ip_address(ip)
-    if not address.is_global or address.is_multicast or address.is_reserved:
+    if network_scope(ip) != "public":
         return {}
     try:
         async with session.get(
@@ -37,12 +57,19 @@ async def async_lookup(
         data = data.get("data")
         if not isinstance(data, dict):
             return {}
+    asn = str(data.get("asn") or "").strip().upper()
+    if asn.isdecimal():
+        asn = f"AS{asn}"
     fields = {
         "country": data.get("country_name") or data.get("country"),
         "region": data.get("subdivision_1_name") or data.get("region"),
         "city": data.get("city_name") or data.get("city"),
         "network_organization": data.get("org") or data.get("organization"),
-        "asn": data.get("asn"),
+        "asn": asn if re.fullmatch(r"AS[0-9]{1,10}", asn) else None,
         "timezone": data.get("timezone"),
     }
-    return {key: value for key, value in fields.items() if isinstance(value, str)}
+    return {
+        key: " ".join(value.split())[:96]
+        for key, value in fields.items()
+        if isinstance(value, str) and value.strip() and "<" not in value and ">" not in value
+    }

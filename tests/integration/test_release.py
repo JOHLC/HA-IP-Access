@@ -267,7 +267,7 @@ async def test_geo_default(hass):
     row = Activity("8.8.8.8", dt.utcnow(), "Example", "example")
     with (
         patch(
-            "custom_components.ip_access.coordinator.async_lookup",
+            "custom_components.ip_access.enrichment.async_lookup",
             AsyncMock(return_value={}),
         ) as lookup,
         patch(
