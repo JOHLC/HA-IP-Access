@@ -18,6 +18,10 @@ class SettingsTests(TestCase):
     def test_same_form_for_setup_and_editing(self):
         strings = loads((COMPONENT / "translations" / "en.json").read_text("utf-8"))
         step = strings["config"]["step"]["user"]
+        # Only initial setup with existing Authenticated files offers an import.
+        privacy = step["sections"]["privacy"]
+        self.assertTrue(privacy["data"].pop("import_history"))
+        self.assertTrue(privacy["data_description"].pop("import_history"))
         self.assertEqual(step, strings["options"]["step"]["init"])
         values = form_values({})
         self.assertEqual(set(step["data"]), {"enable_notification"})

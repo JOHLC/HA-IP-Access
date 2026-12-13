@@ -1,5 +1,7 @@
 """Configure IP Access using one form for setup and subsequent edits."""
 
+from pathlib import Path
+
 import probatio
 
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlowWithReload
@@ -16,23 +18,32 @@ from homeassistant.helpers.selector import (
     TextSelector,
     TextSelectorConfig,
 )
+from homeassistant.helpers.storage import Store
 
 from .const import (
     CONF_ACCOUNT_DIAGNOSTICS,
     CONF_EXCLUDE,
     CONF_EXCLUDE_CLIENTS,
+    CONF_IMPORT_HISTORY,
     CONF_NOTIFY,
     CONF_PROVIDER,
     CONF_RETENTION,
     CONF_TRACKED_CLIENTS,
     CONF_TRACKED_USERS,
     DOMAIN,
+    LEGACY_OUTFILE,
+    LEGACY_STORAGE_KEY,
 )
 from .providers import PROVIDERS
 from .settings import EXCLUSIONS, GEO_OFF, INDIVIDUAL, PRIVACY, form_values, from_form
 
 
-def _form(values: dict, users: list, errors: dict) -> probatio.Schema:
+def _has_history(store_path: str, yaml_path: str) -> bool:
+    """Only offer a one-time import if an Authenticated file exists."""
+    return Path(store_path).is_file() or Path(yaml_path).is_file()
+
+
+def _form(values: dict, users: list, errors: dict, offer_import: bool) -> probatio.Schema:
     """Keep optional settings collapsed unless a field needs attention."""
     excluded = values[EXCLUSIONS]
     individual = values[INDIVIDUAL]
@@ -42,7 +53,17 @@ def _form(values: dict, users: list, errors: dict) -> probatio.Schema:
         SelectOptionDict(value=user.id, label=user.name or "Unnamed user") for user in active
     ]
     eligible = {user.id for user in active}
-    selected = [uid for uid in individual.get(CONF_TRACKED_USERS, []) if uid in eligible]
+    selected = individual.get(CONF_TRACKED_USERS, [])
+    # A temporary outage must not clear a selection when another option changes.
+    for uid in selected:
+        if uid not in eligible:
+            choices.append(SelectOptionDict(value=uid, label=f"Unavailable user ({uid[:8]})"))
+    extra = {}
+    if offer_import:
+        option = probatio.Optional(
+            CONF_IMPORT_HISTORY, default=privacy.get(CONF_IMPORT_HISTORY, False)
+        )
+        extra[option] = BooleanSelector()
     clients = set(individual.get(CONF_TRACKED_CLIENTS, [])) | {
         token.client_id for user in active
         for token in user.refresh_tokens.values() if token.client_id
@@ -81,6 +102,7 @@ def _form(values: dict, users: list, errors: dict) -> probatio.Schema:
             ),
             probatio.Required(PRIVACY): section(
                 probatio.Schema({
+                    **extra,
                     probatio.Required(
                         CONF_RETENTION, default=privacy[CONF_RETENTION]
                     ): NumberSelector(
@@ -116,13 +138,22 @@ async def _settings_step(
             if set(data[CONF_TRACKED_CLIENTS]).intersection(data[CONF_EXCLUDE_CLIENTS]):
                 errors["base"] = "excluded_client"
             elif isinstance(flow, ConfigFlow):
-                return flow.async_create_entry(title="IP Access", data={}, options=data)
+                entry_data = {}
+                if user_input[PRIVACY].get(CONF_IMPORT_HISTORY):
+                    entry_data[CONF_IMPORT_HISTORY] = True
+                return flow.async_create_entry(title="IP Access", data=entry_data, options=data)
             else:
                 return flow.async_create_entry(data=data)
+    offer_import = False
+    if isinstance(flow, ConfigFlow):
+        legacy = Store(flow.hass, 1, LEGACY_STORAGE_KEY, private=True, read_only=True)
+        offer_import = await flow.hass.async_add_executor_job(
+            _has_history, legacy.path, flow.hass.config.path(LEGACY_OUTFILE)
+        )
     users = await flow.hass.auth.async_get_users()
     return flow.async_show_form(
         step_id=step,
-        data_schema=_form(user_input or form_values(settings), users, errors),
+        data_schema=_form(user_input or form_values(settings), users, errors, offer_import),
         errors=errors,
     )
 

@@ -4,7 +4,9 @@
 
 IP Access shows the latest IP address that Home Assistant observed using a session and can alert when a session uses an unfamiliar source address. It reads Home Assistant's in-memory token activity metadata. Session refreshes and network changes count as access activity, and multiple uses between polls can collapse into the latest observation.
 
-Requires Home Assistant 2026.12.2 or later.
+Requires Home Assistant 2026.12.2 or later. IP Access uses internal Home Assistant authentication and HTTP interfaces. The test suite targets 2026.12.2.
+
+**Before installing**, consider who can see Home Assistant states, events and notifications. These can include source IPs, account names, session activity and client IDs. External IP location lookup is off by default.
 
 <!-- ha-marketplace:exclude-start -->
 ## Install
@@ -27,7 +29,7 @@ IP Access groups five sensors and three events under one Home Assistant service 
 
 | Entity | State and additional details |
 | --- | --- |
-| Last source IP | The latest source IP. Attributes include the user, IP type, trusted-proxy match, and optional country, region, city, network organization, ASN, and timezone. Its legacy ID is `sensor.last_successful_authentication`. |
+| Last source IP | The latest source IP. Attributes include the user, IP type, trusted-proxy match, and optional country, region, city, network organization, ASN, and timezone. New installations normally use `sensor.ip_access_last_successful_authentication`. Older installations may retain `sensor.last_successful_authentication`. |
 | Last access | The latest observed access time. Attributes include session and API token counts, newest session creation, next session expiry, and optional account security counts. |
 | Unique source IPs (24h) | The number of distinct source addresses in the past day. Attributes include the 7-day distinct count, recent new-IP counts, and retained address count. The 7-day distinct count is unavailable if retention is configured for less than seven days. |
 | Invalid auth requests (24h) | The number of Core invalid-auth warnings observed in the past day, with the 1-hour count and latest warning time as attributes. Requires `system_log.fire_event: true`. |
@@ -36,6 +38,12 @@ IP Access groups five sensors and three events under one Home Assistant service 
 | Invalid auth detected | Event for an observed Core invalid-auth warning, including warnings about rejected or expired credentials. |
 | IP ban changed | Event when IP Access observes Core add or remove an IP ban. |
 | Last access for *User or client* | Opt-in timestamp for a selected account or client, with its most recently observed source IP. Selected accounts also include session counts. |
+
+### Invalid authentication monitoring
+
+Home Assistant disables [System Log events](https://www.home-assistant.io/integrations/system_log/#configuration) by default. When they are off, **Invalid auth requests (24h)** shows **Unknown** and its `system_log_events_enabled` attribute is false. IP Access cannot receive invalid authentication warnings in this state. Other monitoring still works.
+
+To enable these events, set `fire_event: true` under `system_log:` in Home Assistant's configuration and restart Home Assistant. This publishes all System Log warnings and errors to the Home Assistant event bus, which can include sensitive information. IP Access never changes this setting. It counts matching Core warnings only while listening. Expired app credentials can trigger them.
 
 ### Why do events show Unknown?
 
@@ -49,23 +57,35 @@ New-source and invalid-auth counts reflect observations collected since those fe
 
 Setup and **Configure** use the same form. To start with the defaults, leave notifications on and save. The integration sends a persistent Home Assistant notification for each new source IP. Turning notifications off leaves the event entities and automation events active.
 
-- **Exclusions** accepts IP addresses, CIDR networks and exact client IDs, one per line in the corresponding field. These filters apply to session activity and new-IP notifications. IP exclusions also apply to invalid request observations. The ban count always reflects Home Assistant's own list.
-- **Individual sensors** adds a Last access sensor for each selected user or client. A single app may share a client ID across users. You cannot both exclude and track the same client.
+- **Exclusions** accepts IP addresses, CIDR networks and exact client IDs, one per line in the corresponding field. These filters apply to session activity and new-IP notifications. Adding a network or IP removes matching addresses from remembered history and unique counts. It also filters future invalid request observations. Previously recorded event totals remain unchanged. Client exclusions apply going forward because remembered addresses do not store the client. The ban count always reflects Home Assistant's own list.
+- **Individual sensors** adds a Last access sensor for each selected user or client. A single app may share a client ID across users. You cannot both exclude and track the same client. Deselecting a user or client removes the individual sensor, so update any automations using it first.
 - **History and privacy** controls how long to remember addresses, external location lookup and account security details. Select a provider only if you want to send public IP addresses to that service. The default is **Off**. Account security details add aggregate administrator and MFA counts to Last access and enable account change events.
 
 ### Upgrading from 0.4 or 0.5
 
 Version 0.6 removes the standalone diagnostic option. If you used the extra entities, update any affected dashboards and automations before upgrading. Source details are attributes of **Last source IP**, session and account data are on **Last access**, and the rolling counts and thresholds are on their corresponding count sensors. Use the `ip_access_diagnostic` event for source, session or account changes.
 
-### Data retention
+### Privacy and removal
 
-- Known IPs are kept locally for 90 days by default. If present, history from the previous Authenticated integration is imported once and pruned to the configured retention window. Recorder and backups have their own retention settings.
-- When adding entities to a shared dashboard, consider who should see account activity and source IPs.
+- **Local data.** IP Access reads session metadata from Home Assistant. It keeps the two latest observation times per IP in a private store for 90 days by default. It stores minute counts of new addresses for seven days and invalid requests for 24 hours, plus the latest invalid request and ban timestamps. Counts may include the partial minute at the start of each window. These stores contain no credential values or request text.
+- **Shared data.** Entity attributes, notifications and events may include IPs and usernames. Optional account details include aggregate administrator and MFA counts. Selected user and client IDs are part of the integration settings. When location lookup is enabled, IP Access sends the latest eligible public IP to the chosen external service over HTTPS. Its response can include a city, region, country, network, ASN and time zone.
+- **Import.** If setup detects an Authenticated history file, you can opt in to copying its known IP addresses and timestamps under **History and privacy**. The original files are left untouched. Existing IP Access history survives upgrades and reloads.
+- **Removal.** Removing the integration entry in Devices & services deletes the private IP and observation stores. Remove the entry before uninstalling its code. Reinstalling starts from session information still available in Home Assistant. Recorder, event history, notifications, backups and any original Authenticated files are managed separately.
 
 The IP is whatever Home Assistant recorded. For reverse proxies, consult [Home Assistant's HTTP integration documentation](https://www.home-assistant.io/integrations/http/#reverse-proxies) and compare against an access test from a known external network. IP Access currently observes activity and does not manage Home Assistant's IP bans.
 
 ## Development
 
-On Python 3.14 with `aiohttp` installed, run `PYTHONPATH=custom_components/ip_access python -m unittest discover -s tests -v`. GitHub Actions also runs Home Assistant's manifest validator and the Marketplace/HACS repository validator.
+Use Python 3.14 in an isolated Linux environment. From the repository root, run the unit and Home Assistant integration tests with these commands.
 
-IP Access is a rewrite of the installed integration in the tradition of [Authenticated](https://github.com/custom-components/authenticated) by Joakim Sørensen (@ludeeus). It can import Authenticated's known-IP history and retains the original [MIT notice](LICENSE).
+```sh
+python -m pip install homeassistant==2026.12.2 pytest-homeassistant==2026.12.2
+PYTHONPATH=custom_components/ip_access python -m unittest discover -s tests -v
+python -m pytest -q -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function tests/integration
+```
+
+GitHub Actions also runs hassfest and Marketplace validation.
+
+## Credits
+
+IP Access was inspired by [Authenticated](https://github.com/custom-components/authenticated) by Joakim Sørensen (@ludeeus). The project retains the original [MIT notice](LICENSE) and supports importing Authenticated's known-IP history.

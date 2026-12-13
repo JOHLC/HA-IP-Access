@@ -8,7 +8,7 @@ import probatio
 from homeassistant.components.sensor import PLATFORM_SCHEMA as SENSOR_PLATFORM_SCHEMA, SensorDeviceClass, SensorEntity, SensorEntityDescription
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback, AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -66,12 +66,35 @@ async def async_setup_platform(
     )
 
 
+def _client_unique_id(client_id: str) -> str:
+    """Keep the original hash so selected clients retain their registry IDs."""
+    return f"last_access_client_{sha256(client_id.encode()).hexdigest()}"
+
+
+def _remove_deselected(hass: HomeAssistant, entry_id: str, settings: dict) -> None:
+    """Only remove our individual sensors absent from the saved selections."""
+    selected = {
+        *(f"last_access_{uid}" for uid in settings.get(CONF_TRACKED_USERS, [])),
+        *(_client_unique_id(client) for client in settings.get(CONF_TRACKED_CLIENTS, [])),
+    }
+    registry = er.async_get(hass)
+    for item in er.async_entries_for_config_entry(registry, entry_id):
+        if (
+            item.platform == DOMAIN
+            and item.domain == "sensor"
+            and item.unique_id.startswith("last_access_")
+            and item.unique_id not in selected
+        ):
+            registry.async_remove(item.entity_id)
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: IPAccessConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     """Set up the activity sensor."""
     coordinator = entry.runtime_data
     settings = entry.data | entry.options
+    _remove_deselected(hass, entry.entry_id, settings)
     entities: list[SensorEntity] = [
         IPAccessSensor(coordinator),
         IPAccessTimestampSensor(coordinator),
@@ -157,9 +180,8 @@ class IPAccessTimestampSensor(CoordinatorEntity[IPAccessCoordinator], SensorEnti
         self._attr_name = "Last access"
         self._attr_unique_id = "last_access"
         if client_id is not None:
-            suffix = sha256(client_id.encode()).hexdigest()
             self._attr_name = f"Last access for {name}"
-            self._attr_unique_id = f"last_access_client_{suffix}"
+            self._attr_unique_id = _client_unique_id(client_id)
         elif user_id is not None:
             self._attr_name = f"Last access for {name or 'Unnamed user'}"
             self._attr_unique_id = f"last_access_{user_id}"
@@ -213,7 +235,9 @@ CORE_METRIC_ATTRIBUTES = {
         "new_source_ips_24h",
         "new_source_ips_7d",
     ),
-    "invalid_auth_requests_24h": ("invalid_auth_requests_1h", "last_invalid_auth_request"),
+    "invalid_auth_requests_24h": (
+        "invalid_auth_requests_1h", "last_invalid_auth_request", "system_log_events_enabled",
+    ),
     "blocked_ip_count": (
         "ip_banning_enabled", "ban_threshold", "ips_nearing_ban_threshold", "last_ban_added",
     ),

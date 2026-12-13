@@ -26,6 +26,7 @@ from .const import (
     CONF_EXCLUDE,
     CONF_EXCLUDE_CLIENTS,
     CONF_GEOLOCATION,
+    CONF_IMPORT_HISTORY,
     CONF_NOTIFY,
     CONF_PROVIDER,
     CONF_RETENTION,
@@ -38,6 +39,7 @@ from .const import (
     EVENT_NEW_IP,
     LEGACY_OUTFILE,
     LEGACY_STORAGE_KEY,
+    OBSERVATIONS_KEY,
 )
 from .diagnostics import read_http, record_inventory
 from .metrics import (
@@ -101,7 +103,7 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
         self._retention_days = settings.get(CONF_RETENTION, DEFAULT_RETENTION)
         self._store: Store[dict] = Store(hass, 1, DOMAIN, private=True, atomic_writes=True)
         self._diagnostic_store: Store[dict] = Store(
-            hass, 1, f"{DOMAIN}.observations", private=True, atomic_writes=True
+            hass, 1, OBSERVATIONS_KEY, private=True, atomic_writes=True
         )
         self._history: ActivityHistory
         self._observations: ObservationHistory
@@ -116,17 +118,21 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
     async def _async_setup(self) -> None:
         """Restore private history and subscribe to Core's log and account events."""
         stored = await self._store.async_load()
-        if stored is None:
+        if stored is None and self._entry.data.get(CONF_IMPORT_HISTORY):
             legacy_store: Store[dict] = Store(
                 self.hass, 1, LEGACY_STORAGE_KEY, private=True, read_only=True
             )
             stored = await legacy_store.async_load()
-        if stored is None:
-            stored = await self.hass.async_add_executor_job(
-                _read_legacy_history, self.hass.config.path(LEGACY_OUTFILE)
-            )
+            if stored is None:
+                stored = await self.hass.async_add_executor_job(
+                    _read_legacy_history, self.hass.config.path(LEGACY_OUTFILE)
+                )
+        # Options changes reload the entry. Drop excluded addresses before the
+        # first poll, which saves the filtered baseline and never issues alerts.
+        known = load_history(stored if isinstance(stored, dict) else {})
         self._history = ActivityHistory(
-            load_history(stored if isinstance(stored, dict) else {}), self._retention_days
+            {ip: row for ip, row in known.items() if not self._excluded_ip(ip)},
+            self._retention_days,
         )
         observations = await self._diagnostic_store.async_load()
         self._observations = ObservationHistory(observations if isinstance(observations, dict) else {})
@@ -162,7 +168,7 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
                 last_used_at=current.used_at.isoformat(),
             )
         for activity in new_ips:
-            self._observations.new_sources.append(now)
+            self._observations.record_new_source(now)
             self._publish_new_ip(activity)
         if new_ips:
             self._diagnostic_store.async_delay_save(self._observations.serialize, 10)
@@ -251,7 +257,9 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
         if self._observations.prune(now):
             self._diagnostic_store.async_delay_save(self._observations.serialize, 10)
         metrics = self._observations.values(now)
-        if not getattr(self.hass.data.get("system_log"), "fire_event", False):
+        enabled = bool(getattr(self.hass.data.get("system_log"), "fire_event", False))
+        metrics["system_log_events_enabled"] = enabled
+        if not enabled:
             metrics.update(dict.fromkeys(INVALID_AUTH_METRICS))
         return metrics
 
