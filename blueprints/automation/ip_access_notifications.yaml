@@ -1,7 +1,7 @@
 blueprint:
   name: IP Access phone alerts
   description: >-
-    Notify a Home Assistant Companion app when IP Access sees a new source,
+    Notify a Home Assistant Companion app when IP Access sees a new session, a new source,
     an invalid authentication request, or a change to an IP ban.
     Tap the notification to open the IP Access device. Run actions sends a test.
     Invalid requests require System Log events (system_log.fire_event enabled).
@@ -13,7 +13,7 @@ blueprint:
   input:
     ip_access_device:
       name: IP Access
-      description: Select the IP Access service that provides the three event entities.
+      description: Select the IP Access service that provides the event entities.
       selector:
         device:
           filter:
@@ -26,8 +26,11 @@ blueprint:
             integration: mobile_app
     events:
       name: Send alerts for
-      description: Select at least one event. Session refreshes do not trigger alerts on their own.
+      description: >-
+        Select at least one event. Successful sign-ins require IP Access 0.8.0 or later.
+        A new session from a new IP sends one combined alert when both options are selected.
       default:
+        - new_session_created
         - new_source_ip
         - invalid_auth_detected
         - ip_ban_added
@@ -37,6 +40,8 @@ blueprint:
           multiple: true
           mode: list
           options:
+            - label: Successful sign-in (new session)
+              value: new_session_created
             - label: New source IP
               value: new_source_ip
             - label: Invalid authentication request
@@ -49,7 +54,7 @@ blueprint:
       name: Notification details
       description: >-
         Details may appear on a lock screen. Account names are available only
-        for new sources. Full details add the reported client, host, route and
+        for new sessions and new sources. Full details add the reported client, host, route and
         hourly attempts from this IP. For location and reverse DNS, enable address
         lookups under History and privacy in IP Access 0.7.0 or later.
       default: private
@@ -76,10 +81,25 @@ triggers:
     options:
       event_type: !input events
 
+variables:
+  access_device: !input ip_access_device
+  selected_events: !input events
+
+conditions:
+  - alias: Combine a new source with its sign-in when both alerts are selected
+    condition: template
+    value_template: >-
+      {{ trigger is not defined or trigger.to_state is not defined or trigger.to_state is none
+         or trigger.to_state.attributes.get('event_type') != 'new_source_ip'
+         or not trigger.to_state.attributes.get('new_session', false)
+         or 'new_session_created' not in selected_events
+         or 'new_session_created' not in (expand(device_entities(access_device))
+            | rejectattr('state', 'eq', 'unavailable')
+            | map(attribute='attributes.event_types', default=[]) | flatten) }}
+
 actions:
   - alias: Read the triggering event or prepare a manual test
     variables:
-      access_device: !input ip_access_device
       details: !input details
       kind: >-
         {{ trigger.to_state.attributes.get('event_type') if trigger is defined
@@ -87,7 +107,7 @@ actions:
       source_ip: >-
         {{ trigger.to_state.attributes.get('ip') if kind != 'test' and details != 'private' else none }}
       account: >-
-        {{ trigger.to_state.attributes.get('username') if kind == 'new_source_ip'
+        {{ trigger.to_state.attributes.get('username') if kind in ['new_source_ip', 'new_session_created']
            and details in ['account', 'full'] else none }}
       info: >-
         {{ dict(trigger.to_state.attributes) if kind != 'test'
@@ -97,7 +117,8 @@ actions:
     type: notify
     device_id: !input phone
     title: >-
-      IP Access · {{ {'new_source_ip': 'New source IP',
+      IP Access · {{ {'new_session_created': 'Successful sign-in',
+                      'new_source_ip': 'New source IP',
                       'invalid_auth_detected': 'Sign-in request rejected'
                         if info.get('request_path', '').startswith('/auth/login_flow')
                         else 'Invalid authentication',
@@ -105,7 +126,13 @@ actions:
                       'ip_ban_removed': 'IP ban removed',
                       'test': 'Test notification'}[kind] }}
     message: |-
-      {%- if kind == 'test' and details == 'full' -%}
+      {%- if kind == 'test' and details == 'full' and 'new_session_created' in selected_events -%}
+        Example only · No sign-in was attempted
+        👤 Sample account
+        🏠 Local network · OFFICE-PC (192.168.1.25)
+        🕐 12:40 AM
+        ✅ Previously recognized IP
+      {%- elif kind == 'test' and details == 'full' -%}
         Example only · No sign-in was attempted
         🌐 203.0.113.42
         📍 Toronto, Ontario, Canada
@@ -130,14 +157,21 @@ actions:
         {%- set attempts = ('1 attempt' if count == 1 else count ~ ' attempts')
              if kind == 'invalid_auth_detected' else
              ('1 rejected request' if count == 1 else count ~ ' rejected requests') -%}
-        {{ [source,
-            '👤 ' ~ (account | striptags | trim | truncate(60, true)) if account else '',
+        {%- set sign_in = kind == 'new_session_created' -%}
+        {%- set created = as_timestamp(info.get('created_at'), none) if sign_in else none -%}
+        {{ ['👤 ' ~ (account | striptags | trim | truncate(60, true)) if account else '',
+            source,
             '📍 ' ~ location if location else '',
             '🏢 ' ~ network if network else '',
+            '🕐 ' ~ (created | timestamp_custom('%I:%M %p', true)) if created is not none else '',
+            ('🆕 New source IP' if info.get('new_ip') else '✅ Previously recognized IP')
+              if sign_in and info.get('new_ip') is boolean else '',
             '💻 ' ~ agent if agent else '',
             '🔗 ' ~ route if route else '',
             '⚠️ ' ~ attempts ~ ' in the last hour' if count is number and count > 0 else '']
            | select | join('\n') }}
+      {%- elif kind == 'new_session_created' -%}
+        Home Assistant started a new session{% if account %} for {{ account | striptags | trim | truncate(60, true) }}{% endif %}{% if source_ip %} from {{ source_ip }}{% endif %}.
       {%- elif kind == 'new_source_ip' -%}
         Home Assistant saw activity from {{ source_ip or 'a new IP address' }}{% if account %} for {{ account | striptags | trim | truncate(60, true) }}{% endif %}.
       {%- elif kind == 'invalid_auth_detected' -%}
@@ -157,7 +191,8 @@ actions:
           title: System logs
           uri: /config/logs
       notification_icon: >-
-        {{ {'new_source_ip': 'mdi:ip-network', 'invalid_auth_detected': 'mdi:shield-alert',
+        {{ {'new_session_created': 'mdi:account-check',
+            'new_source_ip': 'mdi:ip-network', 'invalid_auth_detected': 'mdi:shield-alert',
             'ip_ban_added': 'mdi:shield-lock', 'ip_ban_removed': 'mdi:shield-lock-open',
             'test': 'mdi:shield-check'}[kind] }}
       color: "{{ '#E57324' if kind in ['invalid_auth_detected', 'ip_ban_added'] else '#259FC5' }}"
@@ -165,6 +200,6 @@ actions:
       channel: IP Access
       tag: >-
         ip-access-{{ this.entity_id }}-{{ kind }}{{ '-' ~ trigger.to_state.state if kind in
-        ['new_source_ip', 'ip_ban_added', 'ip_ban_removed'] else
+        ['new_session_created', 'new_source_ip', 'ip_ban_added', 'ip_ban_removed'] else
         '-' ~ (source_ip | sha256) if kind == 'invalid_auth_detected' and details == 'full' and source_ip else '' }}
       alert_once: "{{ kind == 'invalid_auth_detected' }}"

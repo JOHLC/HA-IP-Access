@@ -16,6 +16,9 @@ async def async_setup_entry(
     """Register the native event entities."""
     entities = [
         IPAccessEvent("new_source_ip", "New source IP", ("new_source_ip",), EVENT_NEW_IP),
+        IPAccessEvent(
+            "new_session_created", "New session created", ("new_session_created",)
+        ),
         IPAccessEvent("invalid_auth_detected", "Invalid auth detected", ("invalid_auth_detected",)),
         IPAccessEvent("ip_ban_changed", "IP ban changed", ("ip_ban_added", "ip_ban_removed")),
     ]
