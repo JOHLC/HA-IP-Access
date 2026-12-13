@@ -49,7 +49,8 @@ blueprint:
       name: Notification details
       description: >-
         Details may appear on a lock screen. Account names are available only
-        for new sources. Invalid requests can come from expired app credentials.
+        for new sources. Full details add the reported client, host, route and
+        recent invalid request counts when available (IP Access 0.6.2 or later).
       default: private
       selector:
         select:
@@ -61,6 +62,8 @@ blueprint:
               value: ip
             - label: Include IP address and account name
               value: account
+            - label: Full details including request context
+              value: full
 
 mode: queued
 max: 20
@@ -84,32 +87,66 @@ actions:
         {{ trigger.to_state.attributes.get('ip') if kind != 'test' and details != 'private' else none }}
       account: >-
         {{ trigger.to_state.attributes.get('username') if kind == 'new_source_ip'
-           and details == 'account' else none }}
+           and details in ['account', 'full'] else none }}
+      info: >-
+        {{ dict(trigger.to_state.attributes) if kind == 'invalid_auth_detected'
+           and details == 'full' else {} }}
   - alias: Send one phone notification and open the IP Access device on tap
     domain: mobile_app
     type: notify
     device_id: !input phone
     title: >-
       IP Access · {{ {'new_source_ip': 'New source IP',
-                      'invalid_auth_detected': 'Invalid authentication',
+                      'invalid_auth_detected': 'Sign-in request rejected'
+                        if info.get('request_path', '').startswith('/auth/login_flow')
+                        else 'Invalid authentication',
                       'ip_ban_added': 'IP ban added',
                       'ip_ban_removed': 'IP ban removed',
                       'test': 'Test notification'}[kind] }}
-    message: >-
-      {% if kind == 'new_source_ip' %}
+    message: |-
+      {%- if kind == 'new_source_ip' -%}
         Home Assistant saw activity from {{ source_ip or 'a new IP address' }}{% if account %} for {{ account | striptags | trim | truncate(60, true) }}{% endif %}.
-      {% elif kind == 'invalid_auth_detected' %}
-        Home Assistant rejected a request{% if source_ip %} from {{ source_ip }}{% endif %}. An expired app token can cause this.
-      {% elif kind == 'ip_ban_added' %}
+      {%- elif kind == 'invalid_auth_detected' -%}
+        {%- set host = info.get('hostname') -%}
+        {%- set client = info.get('client') -%}
+        {%- set os = info.get('operating_system') -%}
+        {%- set route = info.get('request_path') -%}
+        {%- set hour = info.get('invalid_auth_requests_1h') -%}
+        {%- set day = info.get('invalid_auth_requests_24h') -%}
+        {%- set source = host ~ ' (' ~ source_ip ~ ')' if host and source_ip else source_ip -%}
+        {%- set agent = [client, os] | select | join(' on ') -%}
+        {%- set request = [agent, route] | select | join(' · ') -%}
+        {%- set totals = 'All sources · ' ~ hour ~ ' in 1h · ' ~ day ~ ' in 24h'
+            if hour is number and day is number else '' -%}
+        {%- if not request and not host and not totals -%}
+          Home Assistant rejected a request{% if source_ip %} from {{ source_ip }}{% endif %}.
+        {%- else -%}
+          {{ [source or 'Home Assistant rejected a request.', request, totals] | select | join('\n') }}
+        {%- endif -%}
+      {%- elif kind == 'ip_ban_added' -%}
         Home Assistant blocked {{ source_ip or 'an IP address' }}.
-      {% elif kind == 'ip_ban_removed' %}
+      {%- elif kind == 'ip_ban_removed' -%}
         Home Assistant removed the ban on {{ source_ip or 'an IP address' }}.
-      {% else %}
+      {%- elif details == 'full' -%}
+        Example only · No sign-in was attempted
+        OFFICE-PC (192.0.2.17)
+        Edge 158 on Windows · /auth/login_flow/…
+        All sources · 1 in 1h · 3 in 24h
+      {%- else -%}
         Your IP Access phone alerts are set up. Tap to view IP Access.
-      {% endif %}
+      {%- endif -%}
     data:
       clickAction: "/config/devices/device/{{ access_device }}"
       url: "/config/devices/device/{{ access_device }}"
+      actions:
+        - action: URI
+          title: System logs
+          uri: /config/logs
+      notification_icon: >-
+        {{ {'new_source_ip': 'mdi:ip-network', 'invalid_auth_detected': 'mdi:shield-alert',
+            'ip_ban_added': 'mdi:shield-lock', 'ip_ban_removed': 'mdi:shield-lock-open',
+            'test': 'mdi:shield-check'}[kind] }}
+      color: "{{ '#E57324' if kind in ['invalid_auth_detected', 'ip_ban_added'] else '#259FC5' }}"
       group: ip_access
       channel: IP Access
       tag: >-

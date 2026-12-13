@@ -33,7 +33,16 @@ For manual installation, copy `custom_components/ip_access` from this repository
 
 By default, the automation reports new sources, invalid authentication requests and IP bans added or removed. It listens to the three event entities on the selected service. It ignores ordinary session refreshes from known addresses. Invalid request alerts require [System Log events](#invalid-authentication-monitoring).
 
-Tap an alert to open the IP Access device. On Android, repeated invalid requests update one notification and alert once while it remains visible. Phone alerts are independent of the built-in persistent notifications. The blueprint defaults to event-only messages. If you enable details, the phone can display IP addresses and, for new sources, the account name.
+Tap an alert to open the IP Access device or use **System logs** to investigate in Home Assistant. On Android, repeated invalid requests update one notification and alert once while it remains visible. Phone alerts are independent of the built-in persistent notifications. The blueprint defaults to event-only messages. If you enable details, the phone can display IP addresses and, for new sources, the account name.
+
+With IP Access 0.6.2 or later, **Full details** adds the hostname, reported browser or app, operating system, a shortened request path, and recent invalid request totals when available. Totals cover all monitored sources. Re-import the updated blueprint to see this choice in an existing automation. **Run actions** previews this layout using fictional data.
+
+> **IP Access · Sign-in request rejected**<br>
+> OFFICE-PC (192.0.2.17)<br>
+> Edge 158 on Windows · /auth/login_flow/…<br>
+> All sources · 1 in 1h · 3 in 24h
+
+The reported client and reverse DNS name can be inaccurate. The log does not establish which account was attempted or why authentication failed.
 
 ## Entities
 
@@ -80,7 +89,7 @@ Version 0.6 removes the standalone diagnostic option. If you used the extra enti
 ### Privacy and removal
 
 - **Local data.** IP Access reads session metadata from Home Assistant. It keeps the two latest observation times per IP in a private store for 90 days by default. It stores minute counts of new addresses for seven days and invalid requests for 24 hours, plus the latest invalid request and ban timestamps. Counts may include the partial minute at the start of each window. These stores contain no credential values or request text.
-- **Shared data.** Entity attributes, notifications and events may include IPs and usernames. Optional account details include aggregate administrator and MFA counts. Selected user and client IDs are part of the integration settings. When location lookup is enabled, IP Access sends the latest eligible public IP to the chosen external service over HTTPS. Its response can include a city, region, country, network, ASN and time zone.
+- **Shared data.** Entity attributes, notifications and events may include IPs and usernames. Invalid authentication events can also contain the hostname, known route prefix, reported client family and major version, OS and aggregate counts. Phone privacy choices control the push message only. Home Assistant can retain these event attributes. IP Access omits the raw user agent, query strings, login flow identifiers and unknown path segments. Optional account details include aggregate administrator and MFA counts. Selected user and client IDs are part of the integration settings. When location lookup is enabled, IP Access sends the latest eligible public IP to the chosen external service over HTTPS. Its response can include a city, region, country, network, ASN and time zone.
 - **Import.** If setup detects an Authenticated history file, you can opt in to copying its known IP addresses and timestamps under **History and privacy**. The original files are left untouched. Existing IP Access history survives upgrades and reloads.
 - **Removal.** Removing the integration entry in Devices & services deletes the private IP and observation stores. Remove the entry before uninstalling its code. Reinstalling starts from session information still available in Home Assistant. Recorder, event history, notifications, backups and any original Authenticated files are managed separately.
 

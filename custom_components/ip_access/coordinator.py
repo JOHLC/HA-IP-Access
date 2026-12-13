@@ -273,13 +273,20 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
         parsed = parse_invalid_auth(event.data, now)
         if parsed is None:
             return
-        ip, when = parsed
+        ip, when = parsed.ip, parsed.observed_at
         if self._excluded_ip(ip):
             return
         self._observations.record_invalid(when)
         rolling = self._rolling_metrics(now)
         self._diagnostic_store.async_delay_save(self._observations.serialize, 10)
-        self._publish("invalid_auth_detected", ip=ip, observed_at=when.isoformat())
+        self._publish(
+            "invalid_auth_detected",
+            ip=ip,
+            observed_at=when.isoformat(),
+            invalid_auth_requests_1h=rolling["invalid_auth_requests_1h"],
+            invalid_auth_requests_24h=rolling["invalid_auth_requests_24h"],
+            **parsed.details,
+        )
         if self.data is not None and self.last_update_success:
             self.data = replace(self.data, metrics={**self.data.metrics, **rolling})
             self.async_update_listeners()

@@ -7,6 +7,7 @@ from ipaddress import ip_address, ip_network
 import re
 
 from .activity import Activity, IPHistory, normalize_ip, parse_timestamp
+from .request_context import request_context
 
 DAY = timedelta(days=1)
 WEEK = timedelta(days=7)
@@ -15,7 +16,7 @@ STALE_TOKEN_AGE = timedelta(days=30)
 BAN_WARNING_REMAINING = 3
 CGNAT = ip_network("100.64.0.0/10")
 _AUTH_FAILURE = re.compile(
-    r"^Login attempt or request with invalid authentication from [^\r\n]*?"
+    r"^Login attempt or request with invalid authentication from ([^\r\n]*?)"
     r"\(([0-9A-Fa-f:.]+)\)\.(?: |$)"
 )
 
@@ -65,8 +66,17 @@ def source_changes(
     ]
 
 
-def parse_invalid_auth(data: Mapping, now: datetime) -> tuple[str, datetime] | None:
-    """Extract a validated IP and time from a Core ban warning."""
+@dataclass(frozen=True)
+class InvalidAuth:
+    """The safe subset of an invalid authentication warning."""
+
+    ip: str
+    observed_at: datetime
+    details: dict[str, str]
+
+
+def parse_invalid_auth(data: Mapping, now: datetime) -> InvalidAuth | None:
+    """Keep counting valid warnings even when optional request details are absent."""
     if data.get("name") != "homeassistant.components.http.ban" or data.get("level") != "WARNING":
         return None
     messages = data.get("message")
@@ -78,12 +88,13 @@ def parse_invalid_auth(data: Mapping, now: datetime) -> tuple[str, datetime] | N
     if match is None:
         return None
     try:
-        address = normalize_ip(match[1])
+        address = normalize_ip(match[2])
         timestamp = data.get("timestamp")
         when = datetime.fromtimestamp(timestamp, UTC) if isinstance(timestamp, (float, int)) else now
     except (ValueError, OSError, OverflowError):
         return None
-    return address, min(when, now)
+    details = request_context(match[1].strip(), messages[0][match.end():], address)
+    return InvalidAuth(address, min(when, now), details)
 
 
 class _RollingCounts:

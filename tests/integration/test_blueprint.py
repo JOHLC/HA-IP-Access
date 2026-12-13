@@ -1,10 +1,12 @@
 """Run the blueprint with real IP Access entities and a simulated phone."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from homeassistant.components.automation.config import AUTOMATION_BLUEPRINT_SCHEMA
 from homeassistant.components.blueprint import Blueprint, BlueprintInputs
+from homeassistant.components.system_log.const import EVENT_SYSTEM_LOG
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 from homeassistant.util.yaml.loader import load_yaml
@@ -113,3 +115,54 @@ async def test_selected_events_and_privacy(hass, options):
     assert len(calls) == 1
     assert "Sample person" not in str(calls[0].data)
     assert (IP in str(calls[0].data)) == bool(options)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("details", ["private", "ip", "account", "full"])
+async def test_invalid_request_context(hass, details):
+    """Run Core warning -> IP Access event -> blueprint without sending a real push."""
+    hass.data["system_log"] = SimpleNamespace(fire_event=True)
+    calls, _, _ = await setup_alerts(hass, details=details)
+    warning = (
+        f"Login attempt or request with invalid authentication from OFFICE-PC.example ({IP}). "
+        "Requested URL: '/auth/login_flow/secret-flow-id?token=private-query'. "
+        "(Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/158.0.0.0 "
+        "Safari/537.36 Edg/158.0.0.0 untrusted-agent-text)"
+    )
+    hass.bus.async_fire(
+        EVENT_SYSTEM_LOG,
+        {
+            "name": "homeassistant.components.http.ban",
+            "level": "WARNING",
+            "message": [warning],
+        },
+    )
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+    payload = calls[0].data
+    event = hass.states.get("event.ip_access_invalid_auth_detected")
+    assert event.attributes["hostname"] == "OFFICE-PC.example"
+    assert event.attributes["client"] == "Edge 158"
+    assert event.attributes["operating_system"] == "Windows"
+    assert event.attributes["request_path"] == "/auth/login_flow/…"
+    for secret in (
+        "secret-flow-id",
+        "private-query",
+        "untrusted-agent-text",
+        "Mozilla/5.0",
+    ):
+        assert secret not in str(event.attributes)
+        assert secret not in str(payload)
+    assert payload["data"]["actions"][0]["uri"] == "/config/logs"
+    assert "expired" not in payload["message"]
+    assert (IP in payload["message"]) == (details != "private")
+    if details == "full":
+        assert payload["title"] == "IP Access · Sign-in request rejected"
+        assert payload["message"].splitlines() == [
+            f"OFFICE-PC.example ({IP})",
+            "Edge 158 on Windows · /auth/login_flow/…",
+            "All sources · 1 in 1h · 1 in 24h",
+        ]
+    else:
+        for detail in ("OFFICE-PC", "Edge", "Windows", "login_flow", "All sources"):
+            assert detail not in str(payload)
