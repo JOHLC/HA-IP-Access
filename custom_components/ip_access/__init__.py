@@ -3,12 +3,20 @@
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
+from .const import DOMAIN
 from .coordinator import IPAccessCoordinator
 
 type IPAccessConfigEntry = ConfigEntry[IPAccessCoordinator]
 
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.EVENT]
+SERVICE_DEVICE = dr.DeviceInfo(
+    identifiers={(DOMAIN, DOMAIN)},
+    name="IP Access",
+    entry_type=dr.DeviceEntryType.SERVICE,
+    configuration_url=f"homeassistant://config/integrations/integration/{DOMAIN}",
+)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: IPAccessConfigEntry) -> bool:
@@ -19,6 +27,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: IPAccessConfigEntry) -> 
     entry.async_on_unload(coordinator.cancel_geo_lookup)
     # Keep emitting alerts even if the diagnostic sensor is disabled.
     entry.async_on_unload(coordinator.async_add_listener(lambda: None))
+    device = dr.async_get(hass).async_get_or_create_from_info(
+        config_entry_id=entry.entry_id, device_info=SERVICE_DEVICE
+    )
+    registry = er.async_get(hass)
+    # Attach existing entries even if their entities are disabled or have no live state.
+    for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if entity.device_id is None:
+            registry.async_update_entity(entity.entity_id, device_id=device.id)
+
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 

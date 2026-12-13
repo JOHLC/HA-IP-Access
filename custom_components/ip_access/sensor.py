@@ -12,7 +12,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback, AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from . import IPAccessConfigEntry
+from . import SERVICE_DEVICE, IPAccessConfigEntry
 from .activity import Activity
 from .config_flow import validate_networks
 from .const import (
@@ -99,6 +99,7 @@ async def async_setup_entry(
 class IPAccessSensor(CoordinatorEntity[IPAccessCoordinator], SensorEntity):
     """Show the latest token activity and its source IP."""
 
+    _attr_device_info = SERVICE_DEVICE
     _attr_name = "Last observed Home Assistant access"
     _attr_unique_id = SENSOR_OBJECT_ID
     _attr_icon = "mdi:lock-alert"
@@ -143,6 +144,7 @@ class IPAccessSensor(CoordinatorEntity[IPAccessCoordinator], SensorEntity):
 class IPAccessTimestampSensor(CoordinatorEntity[IPAccessCoordinator], SensorEntity):
     """Show the latest timestamp overall or for a selected account."""
 
+    _attr_device_info = SERVICE_DEVICE
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_icon = "mdi:clock-outline"
 
@@ -238,6 +240,8 @@ ACCOUNT_METRICS = (
 class DiagnosticSensor(CoordinatorEntity[IPAccessCoordinator], SensorEntity):
     """Expose a read-only count, setting, or timestamp."""
 
+    _attr_device_info = SERVICE_DEVICE
+
     def __init__(self, coordinator: IPAccessCoordinator, description: SensorEntityDescription) -> None:
         super().__init__(coordinator)
         self.entity_description = description
@@ -253,6 +257,7 @@ class DiagnosticSensor(CoordinatorEntity[IPAccessCoordinator], SensorEntity):
 class SourceTypeSensor(CoordinatorEntity[IPAccessCoordinator], SensorEntity):
     """Classify the latest observed address."""
 
+    _attr_device_info = SERVICE_DEVICE
     _attr_name = "IP Access · Last source type"
     _attr_unique_id = "last_source_type"
     _attr_icon = "mdi:ip"

@@ -23,6 +23,8 @@ For manual installation, copy `custom_components/ip_access` from this repository
 
 ## Entities
 
+Home Assistant groups the sensors and events on one **IP Access** service device.
+
 | Entity | What it shows |
 | --- | --- |
 | Last observed Home Assistant access | Latest observed source IP. The legacy ID is `sensor.last_successful_authentication`. |
