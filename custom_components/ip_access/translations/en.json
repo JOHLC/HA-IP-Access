@@ -35,7 +35,11 @@
           "retention_days": "Days to remember an IP",
           "tracked_users": "Users with individual last access sensors",
           "tracked_clients": "Clients with individual last access sensors",
-          "account_diagnostics": "Show account security diagnostics and account changes"
+          "account_diagnostics": "Show account security diagnostics and account changes",
+          "legacy_diagnostics": "Provide legacy standalone diagnostic entities"
+        },
+        "data_description": {
+          "legacy_diagnostics": "Keep older standalone diagnostic entities available for existing automations and dashboards. The core sensors still include their diagnostic attributes either way."
         }
       }
     },

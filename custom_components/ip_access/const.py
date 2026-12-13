@@ -6,6 +6,7 @@ EVENT_DIAGNOSTIC = "ip_access_diagnostic"
 SENSOR_OBJECT_ID = "last_successful_authentication"
 
 CONF_NOTIFY = "enable_notification"
+CONF_LEGACY_DIAGNOSTICS = "legacy_diagnostics"
 CONF_EXCLUDE = "exclude"
 CONF_EXCLUDE_CLIENTS = "exclude_clients"
 CONF_PROVIDER = "provider"

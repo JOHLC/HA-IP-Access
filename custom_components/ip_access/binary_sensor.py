@@ -6,6 +6,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import SERVICE_DEVICE, IPAccessConfigEntry
+from .const import CONF_LEGACY_DIAGNOSTICS
 from .coordinator import IPAccessCoordinator
 
 
@@ -15,8 +16,9 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Register flags for active enforcement and source classification."""
-    coordinator = entry.runtime_data
-    async_add_entities([BanEnabled(coordinator), SourceMatchesProxy(coordinator)])
+    if entry.options.get(CONF_LEGACY_DIAGNOSTICS, False):
+        coordinator = entry.runtime_data
+        async_add_entities([BanEnabled(coordinator), SourceMatchesProxy(coordinator)])
 
 
 class BanEnabled(CoordinatorEntity[IPAccessCoordinator], BinarySensorEntity):

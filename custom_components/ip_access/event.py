@@ -5,7 +5,7 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import SERVICE_DEVICE, IPAccessConfigEntry
-from .const import EVENT_DIAGNOSTIC, EVENT_NEW_IP
+from .const import CONF_LEGACY_DIAGNOSTICS, EVENT_DIAGNOSTIC, EVENT_NEW_IP
 
 
 async def async_setup_entry(
@@ -16,18 +16,23 @@ async def async_setup_entry(
     """Register the native event entities."""
     entities = [
         IPAccessEvent("new_source_ip", "New source IP", ("new_source_ip",), EVENT_NEW_IP),
-        IPAccessEvent("source_ip_changed", "Source IP changed", ("source_ip_changed",)),
         IPAccessEvent("invalid_auth_detected", "Invalid auth detected", ("invalid_auth_detected",)),
         IPAccessEvent("ip_ban_changed", "IP ban changed", ("ip_ban_added", "ip_ban_removed")),
-        IPAccessEvent("session_changed", "Session changed", ("session_added", "session_removed")),
     ]
-    if entry.runtime_data.account_diagnostics:
-        entities.append(
-            IPAccessEvent(
-                "account_changed", "Account changed",
-                ("account_added", "account_updated", "account_removed"),
-            )
+    if entry.options.get(CONF_LEGACY_DIAGNOSTICS, False):
+        entities.extend(
+            [
+                IPAccessEvent("source_ip_changed", "Source IP changed", ("source_ip_changed",)),
+                IPAccessEvent("session_changed", "Session changed", ("session_added", "session_removed")),
+            ]
         )
+        if entry.runtime_data.account_diagnostics:
+            entities.append(
+                IPAccessEvent(
+                    "account_changed", "Account changed",
+                    ("account_added", "account_updated", "account_removed"),
+                )
+            )
     async_add_entities(entities)
 
 

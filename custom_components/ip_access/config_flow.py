@@ -23,6 +23,7 @@ from .const import (
     CONF_EXCLUDE,
     CONF_EXCLUDE_CLIENTS,
     CONF_GEOLOCATION,
+    CONF_LEGACY_DIAGNOSTICS,
     CONF_NOTIFY,
     CONF_PROVIDER,
     CONF_RETENTION,
@@ -81,6 +82,7 @@ class IPAccessConfigFlow(ConfigFlow, domain=DOMAIN):
     """Configure one instance of IP Access per Home Assistant installation."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     async def async_step_user(self, user_input: dict | None = None) -> ConfigFlowResult:
         """Create the integration from the UI."""
@@ -157,6 +159,14 @@ class IPAccessOptionsFlow(OptionsFlowWithReload):
                 ): BooleanSelector(),
             }
         )
+        if CONF_LEGACY_DIAGNOSTICS in settings:
+            schema = schema.extend(
+                {
+                    probatio.Optional(
+                        CONF_LEGACY_DIAGNOSTICS, default=settings[CONF_LEGACY_DIAGNOSTICS]
+                    ): BooleanSelector(),
+                }
+            )
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
