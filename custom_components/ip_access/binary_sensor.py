@@ -24,6 +24,7 @@ class BanEnabled(CoordinatorEntity[IPAccessCoordinator], BinarySensorEntity):
 
     _attr_device_info = SERVICE_DEVICE
     _attr_name = "IP Access · IP banning enabled"
+    _attr_entity_registry_visible_default = False
     _attr_unique_id = "ip_banning_enabled"
     _attr_icon = "mdi:shield-lock"
 
@@ -38,6 +39,7 @@ class SourceMatchesProxy(CoordinatorEntity[IPAccessCoordinator], BinarySensorEnt
 
     _attr_device_info = SERVICE_DEVICE
     _attr_name = "IP Access · Source matches trusted proxy"
+    _attr_entity_registry_visible_default = False
     _attr_unique_id = "source_matches_trusted_proxy"
     _attr_icon = "mdi:swap-horizontal"
 

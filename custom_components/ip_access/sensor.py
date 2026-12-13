@@ -245,6 +245,9 @@ class DiagnosticSensor(CoordinatorEntity[IPAccessCoordinator], SensorEntity):
     def __init__(self, coordinator: IPAccessCoordinator, description: SensorEntityDescription) -> None:
         super().__init__(coordinator)
         self.entity_description = description
+        self._attr_entity_registry_visible_default = description.key in {
+            "unique_source_ips_24h", "invalid_auth_requests_24h", "blocked_ip_count",
+        }
         self._attr_unique_id = description.key
         self._attr_name = f"IP Access · {description.name}"
 
@@ -259,6 +262,7 @@ class SourceTypeSensor(CoordinatorEntity[IPAccessCoordinator], SensorEntity):
 
     _attr_device_info = SERVICE_DEVICE
     _attr_name = "IP Access · Last source type"
+    _attr_entity_registry_visible_default = False
     _attr_unique_id = "last_source_type"
     _attr_icon = "mdi:ip"
 

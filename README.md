@@ -25,6 +25,10 @@ For manual installation, copy `custom_components/ip_access` from this repository
 
 Home Assistant groups the sensors and events on one **IP Access** service device.
 
+The IP address, last access time, 24-hour distinct IP and invalid-auth counts, and blocked IP count are visible by default. The **New source IP**, **Invalid auth detected**, and **IP ban changed** event entities are also visible. Selected account and client sensors are visible as well.
+
+Additional diagnostics are hidden by default and continue to report state. To show one, open its settings under **Devices & services → Entities** and turn on **Visible**. Automations can target hidden entities by entity ID.
+
 | Entity | What it shows |
 | --- | --- |
 | Last observed Home Assistant access | Latest observed source IP. The legacy ID is `sensor.last_successful_authentication`. |

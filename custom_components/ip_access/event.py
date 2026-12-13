@@ -41,6 +41,9 @@ class IPAccessEvent(EventEntity):
         self, key: str, name: str, kinds: tuple[str, ...], bus_event: str = EVENT_DIAGNOSTIC
     ) -> None:
         self._attr_name = f"IP Access · {name}"
+        self._attr_entity_registry_visible_default = key in {
+            "new_source_ip", "invalid_auth_detected", "ip_ban_changed",
+        }
         self._attr_unique_id = key
         self._attr_event_types = list(kinds)
         self._bus_event = bus_event
