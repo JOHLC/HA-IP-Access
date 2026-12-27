@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import timedelta
+from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -517,3 +518,69 @@ async def test_new_ip_alert_survives_missing_session_entity(hass):
     await hass.async_block_till_done()
     assert len(calls) == 1
     assert calls[0].data["title"] == "IP Access · New source IP"
+
+async def test_quiet_existing_oauth_client_only(hass):
+    client = "https://oauth.example.org/project"
+    calls, _, entry = await setup_alerts(
+        hass, LOOKUPS, details="full", quiet_clients=client + " | AS12345"
+    )
+    first = observed_session("first", "1.1.1.1", client=client)
+    with (
+        patch(MODULE + ".async_lookup", return_value=GEO),
+        patch(MODULE + ".socket.gethostbyaddr", return_value=("host.example", [], [])),
+    ):
+        await poll_sessions(hass, entry, first)
+        assert len(calls) == 1
+        assert calls[-1].data["title"] == "IP Access · Successful sign-in"
+        assert "oauth.example.org" in calls[-1].data["message"]
+        assert client not in calls[-1].data["message"]
+
+        first.last_used_ip = "8.8.8.8"
+        first.last_used_at = dt.utcnow()
+        await poll_sessions(hass, entry, first)
+        assert len(calls) == 1
+        event = hass.states.get("event.ip_access_new_source_ip")
+        assert event.attributes["ip"] == first.last_used_ip
+        assert event.attributes["existing_session"] is True
+        assert event.attributes["client_id_hash"] == sha256(client.encode()).hexdigest()
+        assert event.attributes["asn"] == "AS12345"
+        assert client not in str(event.attributes)
+
+        new = observed_session("second", "9.9.9.9", client=client)
+        await poll_sessions(hass, entry, first, new)
+        assert len(calls) == 2
+        assert calls[-1].data["title"] == "IP Access · Successful sign-in"
+
+    # No attribution, invalid auth, and a similar but different client must still alert.
+    hass.bus.async_fire(EVENT_NEW_IP, {"ip": "192.0.2.20", "new_session": False})
+    hass.bus.async_fire(EVENT_DIAGNOSTIC, {"kind": "invalid_auth_detected", "ip": IP})
+    hass.bus.async_fire(EVENT_NEW_IP, {
+        "ip": "192.0.2.21", "new_session": False, "existing_session": True,
+        "client_id_hash": sha256((client + "2").encode()).hexdigest(),
+        "asn": "AS12345",
+    })
+    hass.bus.async_fire(EVENT_NEW_IP, {
+        "ip": "192.0.2.24", "new_session": False, "existing_session": True,
+        "client_id_hash": sha256(client.encode()).hexdigest(), "asn": "AS999",
+    })
+    hass.bus.async_fire(EVENT_NEW_IP, {
+        "ip": "192.0.2.25", "new_session": False, "existing_session": True,
+        "client_id_hash": sha256(client.encode()).hexdigest(),
+    })
+    await hass.async_block_till_done()
+    assert len(calls) == 7
+
+
+async def test_quiet_client_does_not_hide_shared_source(hass):
+    client = "https://oauth.example.org/project"
+    calls, _, entry = await setup_alerts(hass, quiet_clients=client + " | AS12345", events=["new_source_ip"])
+    a = observed_session("a", IP, client=client)
+    b = observed_session("b", IP, client="other")
+    await poll_sessions(hass, entry, a, b)
+    assert len(calls) == 1
+    a.last_used_ip = b.last_used_ip = "192.0.2.23"
+    a.last_used_at = b.last_used_at = dt.utcnow()
+    await poll_sessions(hass, entry, a, b)
+    assert len(calls) == 2
+    event = hass.states.get("event.ip_access_new_source_ip")
+    assert "client_id_hash" not in event.attributes
