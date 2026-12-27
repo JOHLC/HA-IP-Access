@@ -125,9 +125,9 @@ The IP is whatever Home Assistant recorded. For reverse proxies, consult [Home A
 Use Python 3.14 in an isolated Linux environment. From the repository root, run the unit and Home Assistant integration tests with these commands.
 
 ```sh
-python -m pip install homeassistant==2026.12.2 pytest-homeassistant==2026.12.2
+python -m pip install -c https://raw.githubusercontent.com/home-assistant/core/2026.12.2/homeassistant/package_constraints.txt homeassistant==2026.12.2 pytest-homeassistant==2026.12.2
 PYTHONPATH=custom_components/ip_access python -m unittest discover -s tests -v
-python -m pytest -q -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function tests/integration
+python -c "import homeassistant, pytest, sys; sys.exit(pytest.main())" -q -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function tests/integration
 ```
 
 GitHub Actions also runs hassfest and Marketplace validation.
