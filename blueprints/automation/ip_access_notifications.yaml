@@ -50,6 +50,19 @@ blueprint:
               value: ip_ban_added
             - label: IP ban removed
               value: ip_ban_removed
+    quiet_clients:
+      name: Quiet new-source alerts for existing clients
+      description: >-
+        Enter one exact OAuth client ID and expected ASN per line, separated by |.
+        Client IDs are listed under Individual sensors. For example, use
+        https://example.org/assistant | AS12345. Enable address lookups and an IP location
+        provider. Only unfamiliar IPs from previously observed sessions matching both
+        values are quieted. New sign-ins, rejected requests, bans, unknown clients and
+        missing network details still alert. Monitoring and history are unchanged.
+      default: ""
+      selector:
+        text:
+          multiline: true
     details:
       name: Notification details
       description: >-
@@ -84,8 +97,30 @@ triggers:
 variables:
   access_device: !input ip_access_device
   selected_events: !input events
+  quiet_clients: !input quiet_clients
 
 conditions:
+  - alias: Quiet routine new-source alerts for explicitly selected existing clients
+    condition: template
+    value_template: >-
+      {% set matched = namespace(value=false) %}
+      {% if trigger is defined and trigger.to_state is defined and trigger.to_state is not none %}
+        {% set info = trigger.to_state.attributes %}
+        {% if info.get('event_type') == 'new_source_ip'
+           and info.get('new_session') is false and info.get('existing_session') is true
+           and info.get('client_id_hash') and info.get('asn') %}
+          {% for line in quiet_clients.splitlines() %}
+            {% set pair = line.split('|') | map('trim') | list %}
+            {% if pair | length == 2 and pair[0] and pair[1]
+               and pair[1] | upper is match('^AS[0-9]+$')
+               and pair[0] | sha256 == info.get('client_id_hash')
+               and pair[1] | upper == info.get('asn') | upper %}
+              {% set matched.value = true %}
+            {% endif %}
+          {% endfor %}
+        {% endif %}
+      {% endif %}
+      {{ not matched.value }}
   - alias: Combine a new source with its sign-in when both alerts are selected
     condition: template
     value_template: >-
@@ -166,6 +201,8 @@ actions:
             '🕐 ' ~ (created | timestamp_custom('%I:%M %p', true)) if created is not none else '',
             ('🆕 New source IP' if info.get('new_ip') else '✅ Previously recognized IP')
               if sign_in and info.get('new_ip') is boolean else '',
+            '🔗 OAuth client: ' ~ (info.get('client_host') | striptags | truncate(100, true))
+              if info.get('client_host') else '',
             '💻 ' ~ agent if agent else '',
             '🔗 ' ~ route if route else '',
             '⚠️ ' ~ attempts ~ ' in the last hour' if count is number and count > 0 else '']
