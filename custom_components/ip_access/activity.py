@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from ipaddress import IPv6Address, ip_address
+from urllib.parse import urlsplit
 
 from typing import TYPE_CHECKING
 
@@ -84,6 +86,37 @@ async def async_read_activity(
                 Activity(ip, token.last_used_at, user.name, user.id), token.client_id
             )
     return activity
+
+
+def client_context(client_id: str | None) -> dict[str, str]:
+    """Identify an OAuth client without exposing the raw identifier or URL path."""
+    if not client_id:
+        return {}
+    details = {"client_id_hash": sha256(client_id.encode()).hexdigest()}
+    try:
+        url = urlsplit(client_id)
+        if url.scheme in ("http", "https") and url.hostname and not url.username and not url.password:
+            details["client_host"] = url.hostname
+    except ValueError:
+        pass
+    return details
+
+
+def source_client_context(
+    rows: dict[str, tuple[Activity, str | None]],
+    previous: dict[str, Activity] | None,
+    ip: str,
+) -> dict[str, str | bool]:
+    """Attribute a source only when every observed session at that IP agrees."""
+    matching = {key: client for key, (row, client) in rows.items() if row.ip == ip}
+    clients = set(matching.values())
+    if len(clients) != 1 or None in clients or "" in clients:
+        return {}
+    client = next(iter(clients))
+    return {
+        **client_context(client),
+        "existing_session": previous is not None and matching.keys() <= previous.keys(),
+    }
 
 
 def latest_activity_by_key(
