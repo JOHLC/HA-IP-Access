@@ -29,7 +29,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-      - run: python -m pip install homeassistant==2026.12.2 pytest-homeassistant==2026.12.2
+      # Match Core 2026.12.2. Newer habluetooth removed the recover_adapter test hook.
+      - run: python -m pip install homeassistant==2026.12.2 pytest-homeassistant==2026.12.2 habluetooth==7.2.1
       # Initialize Core's httpx alias before pytest discovers third-party plugins.
       - run: >-
           python -c "import homeassistant, pytest, sys; sys.exit(pytest.main())" -q -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function tests/integration
