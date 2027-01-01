@@ -66,6 +66,7 @@ class IPAccessPanel extends HTMLElement {
     this.page = 0;
     this.focusPoint = null;
     this.epoch = 0;
+    this.fit = false;
     // All interpolated event values are rendered with textContent.
     this.shadowRoot.innerHTML = `
       <header>
@@ -100,7 +101,9 @@ class IPAccessPanel extends HTMLElement {
         </div>
         <section class="map-card">
           <div class="map-column">
-            <div class="heading"><h2>Access map</h2><span id="coverage"></span></div>
+            <div class="heading"><h2>Access map</h2><span id="coverage"></span>
+              <button id="fit" hidden>Fit points</button>
+            </div>
             <div class="map" id="map" role="group" aria-label="Approximate public IP locations">
               <div class="land"></div><div id="pins"></div>
               <div id="empty-map" hidden></div>
@@ -133,11 +136,16 @@ class IPAccessPanel extends HTMLElement {
     style.rel = "stylesheet";
     style.href = new URL("panel.css", import.meta.url).href;
     this.shadowRoot.prepend(style);
+    this.$("fit").onclick = () => {
+      this.fit = !this.fit;
+      this.render();
+    };
     this.$("refresh").onclick = () => this.load();
     for (const id of ["search", "range", "event", "scope"]) {
       this.$(id).oninput = () => this.selectPoint(null);
     }
     this.$("reset").onclick = () => {
+      this.fit = false;
       for (const id of ["search", "scope", "event"]) this.$(id).value = "";
       this.$("range").value = "7";
       this.selectPoint(null);
@@ -317,16 +325,41 @@ class IPAccessPanel extends HTMLElement {
     if (!groups.has(this.focusPoint)) this.focusPoint = null;
     const pins = this.$("pins");
     const list = this.$("locations");
+    // Preserve the aspect ratio of the offline equirectangular base map.
+    const points = [...groups.values()].map(hits => hits[0]);
+    const x = row => (+row.longitude + 180) / 3.6;
+    const y = row => (90 - row.latitude) / 1.8;
+    const extent = axis => {
+      const positions = points.map(axis);
+      return [Math.min(...positions), Math.max(...positions)];
+    };
+    let zoom = 1, left = 0, top = 0;
+    if (this.fit && points.length) {
+      const [west, east] = extent(x);
+      const [north, south] = extent(y);
+      zoom = Math.max(1, Math.min(16, 78 / (east - west), 68 / (south - north)));
+      const offset = center => Math.min(0, Math.max(100 - zoom * 100, 50 - center * zoom));
+      left = offset((west + east) / 2);
+      top = offset((north + south) / 2);
+    }
+    const land = this.$("map").querySelector(".land");
+    land.style.transform = "translate(" + left + "%," + top + "%) scale(" + zoom + ")";
+    this.$("fit").hidden = !points.length;
+    this.$("fit").textContent = this.fit ? "World view" : "Fit points";
     pins.replaceChildren();
     list.replaceChildren();
     for (const [key, hits] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
       const first = hits[0];
       const name = place(first) || key;
-      const label = name + " (" + hits.length + ")";
+      const breakdown = [...new Set(hits.map(group))].map(kind => {
+        const total = hits.filter(row => group(row) === kind).length;
+        return (kind === "ban" ? "Ban change" : labels[kind]) + " " + total;
+      });
+      const label = name + " · " + breakdown.join(", ");
       const selected = key === this.focusPoint;
       const pin = el("button", hits.length, "pin " + group(first));
-      pin.style.left = ((+first.longitude + 180) / 3.6) + "%";
-      pin.style.top = ((90 - first.latitude) / 1.8) + "%";
+      pin.style.left = (left + x(first) * zoom) + "%";
+      pin.style.top = (top + y(first) * zoom) + "%";
       pin.style.setProperty("--size", Math.min(40, 19 + Math.log2(hits.length) * 4) + "px");
       pin.title = label;
       pin.setAttribute("aria-label", label);
@@ -343,6 +376,8 @@ class IPAccessPanel extends HTMLElement {
       const dot = el("i");
       dot.style.background = "conic-gradient(" + stops.join(",") + ")";
       item.append(dot, el("span", name), el("b", hits.length));
+      item.setAttribute("aria-label", label);
+      item.title = label;
       for (const button of [pin, item]) {
         button.setAttribute("aria-pressed", selected);
         button.onclick = () => this.selectPoint(key);

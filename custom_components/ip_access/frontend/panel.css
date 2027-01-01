@@ -58,11 +58,13 @@ button:disabled {cursor: default; opacity: .5}
 .heading > span {font-size: 13px}
 .map {
   position: relative; background-color: color-mix(in srgb, var(--accent) 5%, var(--card));
-  border-radius: 10px; aspect-ratio: 2; width: 100%; margin: auto; isolation: isolate;
+  border-radius: 10px; aspect-ratio: 2; width: 100%; margin: auto; isolation: isolate; overflow: clip;
   background-image: linear-gradient(90deg, var(--line) 1px, transparent 1px), linear-gradient(var(--line) 1px, transparent 1px);
   background-size: 8.3333% 16.6667%;
 }
-.land {position: absolute; inset: 0; mask: url("./world.svg") center/100% 100% no-repeat; background: color-mix(in srgb, var(--accent) 32%, var(--card))}
+#coverage {margin-left:auto}
+#fit {padding:4px 8px; min-height:32px; font-size:13px}
+.land {transform-origin: top left; position: absolute; inset: 0; mask: url("./world.svg") center/100% 100% no-repeat; background: color-mix(in srgb, var(--accent) 32%, var(--card))}
 #empty-map {position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: var(--card); border-radius: 9px; text-align:center; padding: 8px 14px; width: max-content; max-width: 88%}
 .pin {
   position: absolute; transform: translate(-50%, -50%); border: 0; border-radius: 50%;
@@ -116,7 +118,8 @@ footer {font-size: 12px; padding: 0 4px}
   .map-card {grid-template-columns: 1fr}
   .map-column {border-right: 0; padding-bottom:10px}
   .side {border-top:1px solid var(--line); gap:6px}
-  #locations {max-height: 142px}
+  #locations {max-height: 132px; scroll-snap-type: y proximity}
+  #locations button {min-height:44px; scroll-snap-align:start}
   .filters {display:grid; grid-template-columns: 1fr 1fr auto}
   #search {grid-column:span 2}
   #reset {grid-area: 1 / 3}
@@ -141,6 +144,7 @@ footer {font-size: 12px; padding: 0 4px}
   .map-column, .side {padding:12px}
   .legend {gap: 5px 9px}
   .legend span::before {width:8px; height:8px; margin-right:4px}
+  .heading > #coverage {font-size:12px}
   #stats > div {padding:10px 8px}
   #stats span {font-size:12px}
   #stats strong {font-size:18px}
