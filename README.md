@@ -4,7 +4,7 @@
 
 IP Access shows the latest IP address that Home Assistant observed using a session and can alert when a session uses an unfamiliar source address. It reads Home Assistant's in-memory token activity metadata. Session refreshes and network changes count as access activity, and multiple uses between polls can collapse into the latest observation.
 
-Requires Home Assistant 2026.12.2 or later. IP Access uses internal Home Assistant authentication and HTTP interfaces. The test suite targets 2026.12.2.
+Requires Home Assistant 2026.12.2 or later. IP Access uses internal Home Assistant authentication and HTTP interfaces. See the [release notes](CHANGELOG.md) for upgrade information.
 
 **Before installing**, consider who can see Home Assistant states, events and notifications. These can include source IPs, account names, session activity and client IDs. External IP location lookup is off by default.
 
@@ -25,16 +25,25 @@ For manual installation, copy `custom_components/ip_access` from this repository
 
 ## IP Access dashboard
 
-In **Settings > Devices & services > IP Access > Configure > History and privacy**, enable **Show admin dashboard and save event details**. Choose **IP Access** in the sidebar or open `/ip-access`. Administrators only. If a custom sidebar hides new panels, allow this path there too. The panel and static map come with the integration.
+In **Settings > Devices & services > IP Access > Configure > Dashboard & activity log**, turn on **Show in the admin sidebar** and **Record new events**. Choose **IP Access** in the sidebar or open `/ip-access`. Administrators only. If a custom sidebar hides new panels, allow this path there too. The panel and static map come with the integration.
 
 - **Current summary** shows distinct session IPs and rejected requests in the last 24 hours, issued sessions and current bans. These use the integration's existing counters and stay independent of the log filters.
 - **Activity log** starts when enabled. Filter by time, event, network or text. Expand a row for available account, hostname, client, route, network and per-IP rejection details. A sign-in from a new address appears once and matches both filters. New IPs can also be existing sessions changing networks. Ordinary token refreshes do not create sign-in records. Rejections require [System Log events](#invalid-authentication-monitoring).
 - **Access map** groups events at the same approximate network coordinates. Select **Sign-ins** to show only newly issued sessions. Select **Fit points** to zoom to the filtered origins. Select a marker or a public origin to filter the log. Marker size and count show volume. Ring colors show the breakdown by event. Local, special-use and unlocated addresses stay in the log.
-- For future map points, choose an **IP location lookup** provider and enable **Look up addresses for access alerts**. This sends public event IPs to that provider and uses the system DNS resolver for hostnames. The panel makes no additional lookups or external map requests. A provider may omit coordinates. VPNs, mobile carriers and proxies can move the apparent origin far from the user.
+- For future map points, open **IP location & DNS**, select **Latest public IP and public events (map and alerts)** and choose a provider. This shares public event addresses with that provider. Reverse DNS is optional. The panel makes no additional lookups or external map requests. A provider may omit coordinates. VPNs, mobile carriers and proxies can move the apparent origin far from the user.
 
-The dashboard is off by default. When enabled, it saves the latest 1,000 events for up to 30 days or the configured IP retention period, whichever is shorter. Data stays in a private Home Assistant store independent of Recorder and can appear in backups. It can include source IPs, account names, sanitized request details and approximate coordinates rounded to two decimal places. It never stores credential values. Adding an IP exclusion removes matching rows on reload. Client exclusions apply going forward. Disabling the dashboard deletes this detailed history. Existing entities, alerts, IP memory and totals remain separate.
+The dashboard is off by default. Recording keeps the latest 1,000 events for 1 to 30 days, independently of how long an IP is remembered. Data stays in a private Home Assistant store independent of Recorder and can appear in backups. It can include source IPs, account names, sanitized request details and approximate coordinates rounded to two decimal places. It never stores credential values. Adding an IP exclusion removes matching rows on reload. Client exclusions apply going forward. Hiding the dashboard keeps the log. Pausing recording stops new entries while older entries continue to expire. Clear saved events requires confirmation. Existing entities, alerts, IP memory and totals remain separate.
 
 The panel checks for changes every 30 seconds while visible. Writes are batched for 10 seconds, so a sudden power loss can lose recent events. The log reflects events observed by IP Access and cannot reconstruct past sign-ins or capture sessions missed between polls.
+
+<details>
+<summary>Dashboard screenshots with sample events</summary>
+
+![Dashboard with a map and filtered activity](docs/panel.png)
+
+<img src="docs/mobile.png" width="390" alt="IP Access on a phone in dark mode">
+
+</details>
 
 ## Phone alerts
 
@@ -48,7 +57,7 @@ The blueprint reports successful sign-ins, new sources, invalid authentication r
 
 Tap an alert to open the IP Access device or use **System logs** to investigate in Home Assistant. On Android, repeated invalid requests update one notification and alert once while it remains visible. Full details groups these alerts by IP so a different source can still get your attention. Phone alerts are independent of the built-in persistent notifications. The blueprint defaults to event-only messages. If you enable details, the phone can display IP addresses and, for new sessions and new sources, the account name.
 
-Choose **Full details** for the richest messages. Under **Configure → History and privacy**, turn on **Look up addresses for access alerts** for reverse DNS and select an **IP location lookup** provider for public addresses. Both are optional. Tap **Run actions** to preview the layout with fictional data.
+Choose **Full details** for the richest messages. Under **Configure > IP location & DNS**, turn on **Resolve event hostnames** for reverse DNS or select public events and a provider for approximate location. Both are optional. Tap **Run actions** to preview the layout with fictional data.
 
 > **IP Access · Sign-in request rejected**<br>
 > 🌐 203.0.113.42<br>
@@ -61,6 +70,12 @@ Choose **Full details** for the richest messages. Under **Configure → History 
 A local source might appear as **🏠 Local network · OFFICE-PC (192.168.1.25)**. Public hostnames appear in parentheses after the address. The blueprint skips missing fields. GeoIP describes the approximate network location, which may be a VPN or a provider’s gateway. Hostnames and client details can be inaccurate.
 
 Attempts count invalid authentication warnings from that IP, including the current request. These can include expired tokens. The warning does not identify an account or explain why authentication failed. The sensor still counts all monitored sources.
+
+### Quiet routine app alerts
+
+In the updated phone blueprint, enter one exact client and expected ASN pair per line under **Quiet new-source alerts for existing clients**. Use an exact OAuth client ID such as `https://example.org/assistant | AS12345` or enter `sha256:` followed by the full `client_id_hash` event attribute, a vertical bar and the expected ASN. Enable public event locations for ASN data.
+
+Only a new IP observed exclusively on previously seen sessions with the same exact app and expected network qualifies. A fresh session, rejected request, ban change, shared source with conflicting apps or missing network details still alerts when selected. Activity recording, counts, events and persistent notifications continue. Network attribution is approximate. This filter cannot establish whether a credential is safe.
 
 ### Successful sign-ins
 
@@ -103,17 +118,21 @@ Each [Home Assistant event entity](https://www.home-assistant.io/integrations/ev
 
 The `ip_access_new_ip` bus event includes `ip`, `username`, and `last_used_at`. The `ip_access_diagnostic` bus event includes the `kind` for IP changes, invalid-auth warnings, ban and session changes, and optional account changes. Use the bus event for diagnostics without a dedicated event entity. The first poll establishes a baseline without sending new-IP, session, or ban alerts. The `new_session_created` diagnostic includes `created_at`, `ip`, `username` and `new_ip`. Aggregate session changes remain available separately.
 
+New sessions and unambiguous new sources can include `client_host` (a URL hostname) and `client_id_hash` (a SHA-256 fingerprint of the exact OAuth identifier). Treat fingerprints as correlatable identifiers. The raw identifier and URL query are omitted from these events. On a new source, `existing_session` requires that every matching session was present on the previous poll.
+
 Address events include `network_scope` (public, local or special). Monitored addresses also include `source_invalid_auth_requests_1h`. Optional lookups apply to new sessions, new sources, source changes, invalid authentication and IP ban changes. They can supply `hostname`, `city`, `region`, `country`, `network_organization`, `asn` and `timezone`. Excluded addresses skip lookups even for ban changes.
 
 New-source and invalid-auth counts reflect observations collected since those features were enabled. IP and session changes are based on observations across polls. A removed session may have expired or been revoked. A stale API token has gone unused for at least 30 days, measured from creation if it has never been used.
 
 ## Settings
 
-Setup and **Configure** use the same form. To start with the defaults, leave notifications on and save. The integration sends a persistent Home Assistant notification for each new source IP. Turning notifications off leaves the event entities and automation events active.
+Setup offers the admin dashboard and persistent notifications. Importing old Authenticated addresses is an extra choice only when history exists. Open **Configure** to change one group at a time.
 
-- **Exclusions** accepts IP addresses, CIDR networks and exact client IDs, one per line in the corresponding field. These filters apply to session activity and new-IP notifications. Adding a network or IP removes matching addresses from remembered history and unique counts. It also filters future invalid request observations. Previously recorded event totals remain unchanged. Client exclusions apply going forward because remembered addresses do not store the client. The ban count always reflects Home Assistant's own list.
-- **Individual sensors** adds a Last access sensor for each selected user or client. A single app may share a client ID across users. You cannot both exclude and track the same client. Deselecting a user or client removes the individual sensor, so update any automations using it first.
-- **History and privacy** controls how long to remember addresses, external location lookup and account security details. Select a provider only if you want to send public IP addresses to that service. The default is **Off**. Account security details add aggregate administrator and MFA counts to Last access and enable account change events.
+- **Dashboard & activity log** controls sidebar visibility, recording, retention and clearing the log. Existing installations inherit their previous effective log window.
+- **Notifications** controls persistent new-IP alerts and how long inactive IPs are remembered. Phone notifications are managed in the automation.
+- **IP location & DNS** controls provider sharing and hostname resolution independently. Selecting public events enables map points for future events with coordinates.
+- **Users & apps** adds a Last access sensor for each selected user or app, plus optional account security diagnostics. One app can represent several people. Removing a selection removes its sensor, so check dependent automations first.
+- **Exclusions** accepts IP addresses or CIDR networks, one per line. Select apps by name or enter an exact OAuth client ID. You cannot both exclude and track an app. Review the normalized ranges before saving. Matching IPs are removed from known addresses and the activity log. They no longer trigger invalid request alerts. Past rolling event totals remain unchanged. App exclusions affect future session monitoring. The ban count always reflects Home Assistant's own list.
 
 ### Upgrading from 0.4 or 0.5
 
@@ -123,8 +142,8 @@ Version 0.6 removes the standalone diagnostic option. If you used the extra enti
 
 - **Local data.** IP Access reads session metadata from Home Assistant. It keeps the two latest observation times per IP in a private store for 90 days by default. It stores minute counts of new addresses for seven days and invalid requests for 24 hours, plus the latest invalid request and ban timestamps. Per-IP counts use hashed addresses in the private observation store for one hour, starting at upgrade, with a limit of 2,048 recent sources. Hashes can be matched to known IPs. Counts may include the partial minute at the start of each window. These stores contain no credential values or request text.
 - **Shared data.** Entity attributes, notifications and events may include IPs and usernames. Invalid authentication events can also contain the hostname, known route prefix, reported client family and major version, OS and aggregate counts. Phone privacy choices control the push message only. Home Assistant can retain these event attributes. IP Access omits the raw user agent, query strings, login flow identifiers and unknown path segments. Optional account details include aggregate administrator and MFA counts. Selected user and client IDs are part of the integration settings.
-- **Lookups.** Selecting a provider sends the latest eligible public session IP over HTTPS. The separate alert lookup switch enables reverse DNS through the system resolver for public and local IPs and extends the selected provider to public event IPs. Core may already supply a hostname. Local and special-use IPs skip GeoIP. With the provider off, DNS can still work. Lookups run concurrently with a two-second timeout. Results stay in memory for up to 12 hours. IP Access limits new lookups to six at once and 30 per minute. Alerts still go out with available details when lookups fail or reach these limits.
-- **Import.** If setup detects an Authenticated history file, you can opt in to copying its known IP addresses and timestamps under **History and privacy**. The original files are left untouched. Existing IP Access history survives upgrades and reloads.
+- **Lookups.** Selecting a provider sends the latest eligible public session IP over HTTPS. Choose public events to extend provider lookups to those IPs. Reverse DNS uses the system resolver for public and local addresses. Core may already supply a hostname. Local and special-use IPs skip GeoIP. With the provider off, DNS can still work. Lookups run concurrently with a two-second timeout. Results stay in memory for up to 12 hours. IP Access limits new lookups to six at once and 30 per minute. Alerts still go out with available details when lookups fail or reach these limits.
+- **Import.** If setup detects an Authenticated history file, you can opt in to copying its known IP addresses and timestamps during setup. The original files are left untouched. Existing IP Access history survives upgrades and reloads.
 - **Removal.** Removing the integration entry in Devices & services deletes the private IP, observation and dashboard stores. Remove the entry before uninstalling its code. Reinstalling starts from session information still available in Home Assistant. Recorder, event history, notifications, backups and any original Authenticated files are managed separately.
 
 The IP is whatever Home Assistant recorded. For reverse proxies, consult [Home Assistant's HTTP integration documentation](https://www.home-assistant.io/integrations/http/#reverse-proxies) and compare against an access test from a known external network. IP Access currently observes activity and does not manage Home Assistant's IP bans.
@@ -136,10 +155,10 @@ Use Python 3.14 in an isolated Linux environment. From the repository root, run 
 ```sh
 python -m pip install homeassistant==2026.12.2 pytest-homeassistant==2026.12.2 habluetooth==7.2.1
 PYTHONPATH=custom_components/ip_access python -m unittest discover -s tests -v
-python -m pytest -q -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function tests/integration
+python -c "import homeassistant, pytest, sys; sys.exit(pytest.main())" -q -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function tests/integration
 ```
 
-GitHub Actions also runs hassfest and Marketplace validation.
+For the offline dashboard tests, install Playwright and Chromium in a separate test environment and run `python tests/browser_panel.py`. Set `IP_ACCESS_SCREENSHOTS=1` to regenerate the examples using fictional events. GitHub Actions also checks the release version, hassfest and Marketplace validation.
 
 ## Credits
 

@@ -1,11 +1,20 @@
 """Regression tests for the activity adapter and known-IP history."""
 
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock
 
-from activity import Activity, ActivityHistory, async_read_activity, latest_activity_by_key, load_history
+from activity import (
+    Activity,
+    ActivityHistory,
+    async_read_activity,
+    client_context,
+    latest_activity_by_key,
+    load_history,
+    source_client_context,
+)
 
 NOW = datetime(2026, 12, 12, 16, tzinfo=UTC)
 IP = "192.0.2.10"
@@ -67,7 +76,10 @@ class ActivityHistoryTests(TestCase):
             {
                 "bad IP": {"last": NOW},
                 "192.0.2.1": {"last": "bad timestamp"},
-                "::ffff:192.0.2.10": {"last_authenticated": NOW, "previous_authenticated_time": "bad"},
+                "::ffff:192.0.2.10": {
+                    "last_authenticated": NOW,
+                    "previous_authenticated_time": "bad",
+                },
             }
         )
         self.assertEqual(set(history), {IP})
@@ -78,11 +90,17 @@ class ActivityHistoryTests(TestCase):
 class ActivityAdapterTests(IsolatedAsyncioTestCase):
     async def test_extracts_only_observation_and_client_metadata(self):
         token = SimpleNamespace(
-            id="one", last_used_at=NOW, last_used_ip="::ffff:192.0.2.10",
-            client_id="example", token="credential", jwt_key="signing-secret",
+            id="one",
+            last_used_at=NOW,
+            last_used_ip="::ffff:192.0.2.10",
+            client_id="example",
+            token="credential",
+            jwt_key="signing-secret",
         )
         invalid = SimpleNamespace(id="two", last_used_at=NOW, last_used_ip="invalid")
-        user = SimpleNamespace(id="alice", name="Alice", refresh_tokens={"one": token, "two": invalid})
+        user = SimpleNamespace(
+            id="alice", name="Alice", refresh_tokens={"one": token, "two": invalid}
+        )
         hass = SimpleNamespace(auth=SimpleNamespace(async_get_users=AsyncMock(return_value=[user])))
         self.assertEqual(
             await async_read_activity(hass),
@@ -107,6 +125,33 @@ class PerUserActivityTests(TestCase):
         )
         self.assertEqual(result, {"a": rows[0], "b": rows[2]})
         self.assertEqual(
-            latest_activity_by_key((("client-one", rows[1]), ("client-one", rows[0]), (None, rows[2]))),
+            latest_activity_by_key(
+                (("client-one", rows[1]), ("client-one", rows[0]), (None, rows[2]))
+            ),
             {"client-one": rows[0]},
         )
+
+
+class ClientContextTests(TestCase):
+    def test_privacy_and_exact_fingerprint(self):
+        client = "https://oauth.example.org/project?private=value"
+        context = client_context(client)
+        self.assertEqual(
+            context,
+            {
+                "client_id_hash": sha256(client.encode()).hexdigest(),
+                "client_host": "oauth.example.org",
+            },
+        )
+        self.assertNotIn("private=value", str(context))
+        self.assertEqual(client_context(None), {})
+        self.assertNotIn("client_host", client_context("https://user:pass@example.org"))
+
+    def test_unambiguous_existing_source(self):
+        a = Activity(IP, NOW, "Alice")
+        rows = {"a": (a, "app"), "b": (a, "app")}
+        self.assertTrue(source_client_context(rows, {"a": a, "b": a}, IP)["existing_session"])
+        self.assertFalse(source_client_context(rows, {"a": a}, IP)["existing_session"])
+        self.assertFalse(source_client_context(rows, None, IP)["existing_session"])
+        self.assertEqual(source_client_context({"a": (a, "app"), "b": (a, "other")}, {}, IP), {})
+        self.assertEqual(source_client_context({"a": (a, "app"), "b": (a, None)}, {}, IP), {})

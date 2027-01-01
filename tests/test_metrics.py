@@ -1,10 +1,10 @@
 """Regression tests for the new IP Access observations."""
 
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 from unittest import TestCase
-import sys
 
 # Load the platform-independent modules without starting a Home Assistant instance.
 package = ModuleType("_ip_access_metrics")
@@ -13,8 +13,14 @@ sys.modules[package.__name__] = package
 
 from _ip_access_metrics.activity import Activity, IPHistory
 from _ip_access_metrics.metrics import (
-    ObservationHistory, Session, inventory_changes, inventory_counts,
-    observed_counts, parse_invalid_auth, source_changes, source_type,
+    ObservationHistory,
+    Session,
+    inventory_changes,
+    inventory_counts,
+    observed_counts,
+    parse_invalid_auth,
+    source_changes,
+    source_type,
 )
 
 NOW = datetime(2026, 12, 12, 18, tzinfo=UTC)
@@ -65,6 +71,7 @@ class MetricsTests(TestCase):
 
     def test_context_limits_and_unrecognized_requests(self):
         for host, path, client, expected in [
+            ("192.0.2.8", "/api/config?secret=unknown", "curl/8.0", {"request_path": "/api/config", "client": "curl 8"}),
             ("192.0.2.8", "/api/webhook/private", "curl/8.0", {"request_path": "/api/webhook/…", "client": "curl 8"}),
             ("<script>", "/private/file", "unrecognized", {}),
             ("host.test", "/auth/token?secret", "Firefox/132.1", {"request_path": "/auth/token", "client": "Firefox 132", "hostname":"host.test"}),

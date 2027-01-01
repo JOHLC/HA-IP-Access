@@ -2,64 +2,19 @@
   "config": {
     "step": {
       "user": {
-        "title": "Access monitoring",
-        "description": "Events show **Unknown** until they first occur. Invalid authentication monitoring requires System Log events (`system_log.fire_event: true`).",
+        "title": "Set up IP Access",
+        "description": "IP Access learns current addresses quietly and checks for new sessions and unfamiliar IPs every minute.\n\n{monitoring}\n\nLocation lookups are off. Set up the map and phone alerts later in Configure.",
         "data": {
-          "enable_notification": "Notify me about new IP addresses"
+          "dashboard": "Enable the admin dashboard and activity log",
+          "enable_notification": "Notify me in Home Assistant",
+          "import_history": "Import known IPs from Authenticated"
         },
         "data_description": {
-          "enable_notification": "Show a notification in Home Assistant. The first scan learns existing addresses quietly."
-        },
-        "sections": {
-          "exclusions": {
-            "name": "Exclusions",
-            "description": "Exclude one address, network or client ID per line. Excluded IPs are removed from remembered addresses. Past event totals remain unchanged.",
-            "data": {
-              "exclude": "IP addresses and networks",
-              "exclude_clients": "Client IDs"
-            },
-            "data_description": {
-              "exclude": "For example, 192.168.1.5 or 192.168.1.0/24.",
-              "exclude_clients": "Use the exact client ID shown under Individual sensors."
-            }
-          },
-          "individual": {
-            "name": "Individual sensors",
-            "description": "Each selection adds one Last access sensor. Deselecting a user or client removes that sensor. Check any automations that use it before saving.",
-            "data": {
-              "tracked_users": "Users",
-              "tracked_clients": "Clients"
-            },
-            "data_description": {
-              "tracked_clients": "A client ID can represent an app used by several people."
-            }
-          },
-          "privacy": {
-            "name": "History and privacy",
-            "data": {
-              "dashboard": "Show admin dashboard and save event details",
-              "retention_days": "Days to remember IP addresses",
-              "provider": "IP location lookup",
-              "account_diagnostics": "Include account security details",
-              "import_history": "Import addresses from Authenticated",
-              "event_lookups": "Look up addresses for access alerts"
-            },
-            "data_description": {
-              "dashboard": "Keep up to 1,000 events locally for at most 30 days or the shorter IP retention period. Includes IPs, names, request context and optional approximate locations. Turning this off clears the detailed log.",
-              "retention_days": "An address can trigger a new alert after this many days of inactivity.",
-              "provider": "Selecting a provider sends the latest public session IP to that service. Off disables all location lookups.",
-              "account_diagnostics": "Show how many accounts are administrators or lack multi-factor authentication. Send account changes to automations.",
-              "import_history": "Copy previously known IP addresses and timestamps once. Leave off to start with current sessions only.",
-              "event_lookups": "Use system DNS for hostnames. Send public event IPs to the selected location provider, including rejected requests and ban changes. Private IPs skip location lookup."
-            },
-            "description": "Home Assistant users with access to these entities or events may see IP addresses and account names. Recorder and backups can retain this data."
-          }
+          "dashboard": "Store up to 1,000 events locally for 30 days. Details may include IP addresses, account names and request types.",
+          "enable_notification": "Show a persistent notification for each unfamiliar address.",
+          "import_history": "Copy existing addresses and timestamps once. Leave the original files unchanged."
         }
       }
-    },
-    "error": {
-      "invalid_network": "Check IP addresses and networks under Exclusions. Enter one valid IP address or CIDR network per line.",
-      "excluded_client": "A client cannot be excluded and have an individual sensor. Remove it from one of the two lists."
     },
     "abort": {
       "already_configured": "IP Access is already configured."
@@ -68,62 +23,130 @@
   "options": {
     "step": {
       "init": {
-        "title": "Access monitoring",
-        "description": "Events show **Unknown** until they first occur. Invalid authentication monitoring requires System Log events (`system_log.fire_event: true`).",
+        "title": "IP Access",
+        "menu_options": {
+          "dashboard": "Dashboard & activity log",
+          "notifications": "Notifications",
+          "location": "IP location & DNS",
+          "users": "Users & apps",
+          "exclusions": "Exclusions"
+        },
+        "menu_option_descriptions": {
+          "dashboard": "Sidebar visibility, recording and saved events",
+          "notifications": "Home Assistant alerts, phone setup and known IPs",
+          "location": "Map public events and resolve hostnames",
+          "users": "Last access sensors and account security",
+          "exclusions": "Ignore IP addresses, networks or apps"
+        }
+      },
+      "dashboard": {
+        "title": "Dashboard & activity log",
+        "description": "Saved events can include IP addresses, account names, request details and approximate locations. Home Assistant backups can retain them.",
         "data": {
-          "enable_notification": "Notify me about new IP addresses"
+          "dashboard": "Show in the admin sidebar",
+          "record_events": "Record new events",
+          "log_days": "Days to keep events",
+          "clear_log": "Clear saved events..."
         },
         "data_description": {
-          "enable_notification": "Show a notification in Home Assistant. The first scan learns existing addresses quietly."
+          "dashboard": "Hiding the dashboard keeps your log intact.",
+          "record_events": "Pausing leaves existing events to expire normally.",
+          "log_days": "Keep the latest 1,000 events for up to 30 days.",
+          "clear_log": "Review before deleting. Known IPs are kept separately."
+        }
+      },
+      "confirm_log": {
+        "title": "Review activity log changes",
+        "description": "**{operation}.** This cannot be undone. Known IPs, Recorder history and backups are unaffected.",
+        "data": {
+          "confirm": "Confirm deletion and save changes"
         },
-        "sections": {
-          "exclusions": {
-            "name": "Exclusions",
-            "description": "Exclude one address, network or client ID per line. Excluded IPs are removed from remembered addresses. Past event totals remain unchanged.",
-            "data": {
-              "exclude": "IP addresses and networks",
-              "exclude_clients": "Client IDs"
-            },
-            "data_description": {
-              "exclude": "For example, 192.168.1.5 or 192.168.1.0/24.",
-              "exclude_clients": "Use the exact client ID shown under Individual sensors."
-            }
-          },
-          "individual": {
-            "name": "Individual sensors",
-            "description": "Each selection adds one Last access sensor. Deselecting a user or client removes that sensor. Check any automations that use it before saving.",
-            "data": {
-              "tracked_users": "Users",
-              "tracked_clients": "Clients"
-            },
-            "data_description": {
-              "tracked_clients": "A client ID can represent an app used by several people."
-            }
-          },
-          "privacy": {
-            "name": "History and privacy",
-            "data": {
-              "dashboard": "Show admin dashboard and save event details",
-              "retention_days": "Days to remember IP addresses",
-              "provider": "IP location lookup",
-              "account_diagnostics": "Include account security details",
-              "event_lookups": "Look up addresses for access alerts"
-            },
-            "data_description": {
-              "dashboard": "Keep up to 1,000 events locally for at most 30 days or the shorter IP retention period. Includes IPs, names, request context and optional approximate locations. Turning this off clears the detailed log.",
-              "retention_days": "An address can trigger a new alert after this many days of inactivity.",
-              "provider": "Selecting a provider sends the latest public session IP to that service. Off disables all location lookups.",
-              "account_diagnostics": "Show how many accounts are administrators or lack multi-factor authentication. Send account changes to automations.",
-              "event_lookups": "Use system DNS for hostnames. Send public event IPs to the selected location provider, including rejected requests and ban changes. Private IPs skip location lookup."
-            },
-            "description": "Home Assistant users with access to these entities or events may see IP addresses and account names. Recorder and backups can retain this data."
-          }
+        "data_description": {
+          "confirm": "Leave off to return without saving."
+        }
+      },
+      "notifications": {
+        "title": "Notifications",
+        "description": "{monitoring}\n\n**Phone alerts** use the [IP Access blueprint](https://github.com/JOHLC/HA-IP-Access#phone-alerts). Choose events and quiet rules in the automation. These work independently of persistent notifications.",
+        "data": {
+          "enable_notification": "Notify me in Home Assistant",
+          "retention_days": "Days to remember an inactive IP"
+        },
+        "data_description": {
+          "enable_notification": "Show a persistent notification for each unfamiliar IP.",
+          "retention_days": "After this many inactive days, an IP can trigger a new alert. This does not change activity log retention."
+        }
+      },
+      "location": {
+        "title": "IP location & DNS",
+        "description": "To show new map points, select public events and enable recording. Private IPs are never sent to the location provider.",
+        "data": {
+          "scope": "Look up approximate locations for",
+          "reverse_dns": "Resolve event hostnames"
+        },
+        "data_description": {
+          "reverse_dns": "Use your system DNS resolver for event addresses, including local devices. This works independently of location lookup."
+        }
+      },
+      "provider": {
+        "title": "Choose a location provider",
+        "description": "The selected service receives public IPs in the scope you chose. Public events include rejected requests and ban changes. Lookups are approximate and may lack coordinates.",
+        "data": {
+          "provider": "Location provider"
+        }
+      },
+      "users": {
+        "title": "Users & apps",
+        "description": "Create one last access sensor per selection. Removing a selection removes its sensor. Check dependent automations first.",
+        "data": {
+          "tracked_users": "People",
+          "tracked_clients": "Apps",
+          "account_diagnostics": "Include account security details"
+        },
+        "data_description": {
+          "tracked_clients": "An app can be shared by multiple people. A short identifier distinguishes apps with the same address.",
+          "account_diagnostics": "Show admin and missing MFA counts. Report account changes to automations."
+        }
+      },
+      "exclusions": {
+        "title": "Exclusions",
+        "description": "Excluded addresses are removed from known IPs and the activity log. App exclusions skip session monitoring. To silence routine phone alerts only, use the blueprint instead.",
+        "data": {
+          "exclude": "IP addresses and networks",
+          "exclude_clients": "Apps to ignore"
+        },
+        "data_description": {
+          "exclude": "One IP or CIDR per line. For example, 192.0.2.8 or 192.0.2.0/24.",
+          "exclude_clients": "Select an app or enter an exact OAuth client ID."
+        }
+      },
+      "review_networks": {
+        "title": "Review new exclusions",
+        "description": "These entire ranges will be excluded, including matching saved events. This cannot restore previously removed history.\n\n{networks}",
+        "data": {
+          "confirm": "Exclude these addresses and save"
+        },
+        "data_description": {
+          "confirm": "Leave off to return without saving."
         }
       }
     },
     "error": {
-      "invalid_network": "Check IP addresses and networks under Exclusions. Enter one valid IP address or CIDR network per line.",
-      "excluded_client": "A client cannot be excluded and have an individual sensor. Remove it from one of the two lists."
+      "invalid_network": "Enter one valid IPv4 or IPv6 address or CIDR network per line.",
+      "tracked_client": "Remove the app from Users & apps before excluding it.",
+      "excluded_client": "Remove the app from Exclusions before creating its sensor."
+    },
+    "abort": {
+      "not_loaded": "Load IP Access before clearing the log."
+    }
+  },
+  "selector": {
+    "scope": {
+      "options": {
+        "off": "Off",
+        "latest": "Latest public IP only",
+        "events": "Latest public IP and public events (map and alerts)"
+      }
     }
   }
 }

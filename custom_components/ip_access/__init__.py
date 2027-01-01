@@ -3,12 +3,14 @@
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, JOURNAL_KEY, OBSERVATIONS_KEY
 from .coordinator import IPAccessCoordinator
 from .panel import async_setup_panel
+from .settings import split_settings
 
 type IPAccessConfigEntry = ConfigEntry[IPAccessCoordinator]
 
@@ -22,14 +24,15 @@ SERVICE_DEVICE = dr.DeviceInfo(
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: IPAccessConfigEntry) -> None:
-    """Drop the retired diagnostics switch without changing monitoring settings."""
-    if entry.version != 1 or entry.minor_version >= 3:
+    """Preserve existing recording, alert and DNS choices."""
+    if entry.version != 1 or entry.minor_version >= 4:
         return
     data = dict(entry.data)
     options = dict(entry.options)
     data.pop("legacy_diagnostics", None)
     options.pop("legacy_diagnostics", None)
-    hass.config_entries.async_update_entry(entry, data=data, options=options, minor_version=3)
+    options.update(split_settings(data | options))
+    hass.config_entries.async_update_entry(entry, data=data, options=options, minor_version=4)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: IPAccessConfigEntry) -> bool:
@@ -50,14 +53,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: IPAccessConfigEntry) -> 
             registry.async_update_entity(entity.entity_id, device_id=device.id)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    if coordinator.journal is not None:
+    if coordinator.show_panel:
         await async_setup_panel(hass, entry)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: IPAccessConfigEntry) -> bool:
     """Unload the integration."""
+    # Deliver pending alerts before their EventEntity listeners are removed.
+    entry.runtime_data.begin_unload()
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        entry.runtime_data.cancel_unload()
         return False
     await entry.runtime_data.async_flush_observations()
     return True

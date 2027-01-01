@@ -17,7 +17,7 @@ TIME_FIELDS = {
     "ip_ban_added": "banned_at",
     "ip_ban_removed": None,
 }
-CONTEXT = ("username", "client", "operating_system", "request_path")
+CONTEXT = ("username", "client_host", "client", "operating_system", "request_path")
 GEO = ("country", "region", "city", "network_organization", "asn", "timezone")
 DETAILS = ("hostname", *GEO)
 

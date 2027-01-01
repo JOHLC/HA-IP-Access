@@ -24,3 +24,6 @@ DEFAULT_PROVIDER = "ipapi"
 DEFAULT_RETENTION = 90
 LEGACY_STORAGE_KEY = "authenticated"
 LEGACY_OUTFILE = ".ip_authenticated.yaml"
+CONF_RECORD = "record_events"
+CONF_LOG_DAYS = "log_days"
+CONF_DNS = "reverse_dns"

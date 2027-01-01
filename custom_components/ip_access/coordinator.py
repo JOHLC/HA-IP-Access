@@ -1,9 +1,9 @@
 """Poll Core auth metadata and keep read-only IP Access diagnostics."""
 
+import logging
 from dataclasses import replace
 from datetime import datetime, timedelta
 from ipaddress import ip_address, ip_network
-import logging
 
 from homeassistant.auth import EVENT_USER_ADDED, EVENT_USER_REMOVED, EVENT_USER_UPDATED
 from homeassistant.auth.models import TOKEN_TYPE_NORMAL
@@ -18,18 +18,29 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.yaml.loader import load_yaml
 
 from .activity import (
-    Activity, ActivityHistory, Snapshot, async_read_activity, latest_activity_by_key, load_history, normalize_ip,
+    Activity,
+    ActivityHistory,
+    Snapshot,
+    async_read_activity,
+    client_context,
+    latest_activity_by_key,
+    load_history,
+    normalize_ip,
+    source_client_context,
 )
 from .const import (
     CONF_ACCOUNT_DIAGNOSTICS,
     CONF_DASHBOARD,
+    CONF_DNS,
     CONF_EVENT_LOOKUPS,
     CONF_EXCLUDE,
     CONF_EXCLUDE_CLIENTS,
     CONF_GEOLOCATION,
     CONF_IMPORT_HISTORY,
+    CONF_LOG_DAYS,
     CONF_NOTIFY,
     CONF_PROVIDER,
+    CONF_RECORD,
     CONF_RETENTION,
     CONF_TRACKED_CLIENTS,
     CONF_TRACKED_USERS,
@@ -56,6 +67,7 @@ from .metrics import (
     source_changes,
 )
 from .providers import network_scope
+from .settings import defaults
 
 _LOGGER = logging.getLogger(__name__)
 ACCOUNT_EVENTS = {
@@ -64,7 +76,9 @@ ACCOUNT_EVENTS = {
     EVENT_USER_UPDATED: "account_updated",
 }
 INVALID_AUTH_METRICS = (
-    "invalid_auth_requests_1h", "invalid_auth_requests_24h", "last_invalid_auth_request",
+    "invalid_auth_requests_1h",
+    "invalid_auth_requests_24h",
+    "last_invalid_auth_request",
 )
 
 
@@ -74,7 +88,7 @@ def _read_legacy_history(path: str) -> dict:
         rows = load_yaml(path)
     except FileNotFoundError:
         return {}
-    except (HomeAssistantError, OSError):
+    except HomeAssistantError, OSError:
         _LOGGER.warning("Could not read the legacy IP Access history")
         return {}
     return rows if isinstance(rows, dict) else {}
@@ -93,7 +107,7 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
             always_update=False,
         )
         self._entry = entry
-        settings = entry.data | entry.options
+        settings = defaults(entry.data | entry.options)
         self._networks = tuple(
             ip_network(value, strict=False) for value in settings.get(CONF_EXCLUDE, [])
         )
@@ -109,11 +123,11 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
         self._diagnostic_store: Store[dict] = Store(
             hass, 1, OBSERVATIONS_KEY, private=True, atomic_writes=True
         )
-        self.journal = (
-            Journal(self._retention_days, self._excluded_ip)
-            if settings.get(CONF_DASHBOARD, False) else None
-        )
-        self.map_enabled = self._geolocation and settings.get(CONF_EVENT_LOOKUPS, False)
+        self.show_panel = settings[CONF_DASHBOARD]
+        self.recording = settings[CONF_RECORD]
+        self.journal = Journal(settings[CONF_LOG_DAYS], self._excluded_ip)
+        self.map_enabled = self._geolocation and settings[CONF_EVENT_LOOKUPS]
+        self._unloading = False
         self._journal_store: Store[dict] = Store(
             hass, 1, JOURNAL_KEY, private=True, atomic_writes=True
         )
@@ -124,8 +138,9 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
         self._inventory_at: datetime | None = None
         self._bans: dict[str, datetime] | None = None
         self._enricher = AddressEnricher(
-            hass, self._provider if self._geolocation else None,
-            settings.get(CONF_EVENT_LOOKUPS, False),
+            hass,
+            self._provider if self._geolocation else None,
+            settings[CONF_DNS],
         )
         self._listeners_to_remove: list[CALLBACK_TYPE] = []
 
@@ -148,13 +163,12 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
             {ip: row for ip, row in known.items() if not self._excluded_ip(ip)},
             self._retention_days,
         )
-        if self.journal is None:
-            # In particular, erase the opt-in history when the user switches it off.
-            await self._journal_store.async_remove()
-        elif self.journal.restore(await self._journal_store.async_load(), dt_util.utcnow()):
+        if self.journal.restore(await self._journal_store.async_load(), dt_util.utcnow()):
             await self._journal_store.async_save(self.journal.serialize())
         observations = await self._diagnostic_store.async_load()
-        self._observations = ObservationHistory(observations if isinstance(observations, dict) else {})
+        self._observations = ObservationHistory(
+            observations if isinstance(observations, dict) else {}
+        )
         self._listeners_to_remove.append(
             self.hass.bus.async_listen(EVENT_SYSTEM_LOG, self._handle_invalid_auth)
         )
@@ -177,12 +191,17 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
         previous = self._history.sessions
         old_history = self._history.known
         now = dt_util.utcnow()
-        if self.journal is not None and self.journal.prune(now):
+        if self.journal.rows and self.journal.prune(now):
             self._schedule_journal_save()
         # Capture the inventory and source metadata together, before yielding.
         inventory = record_inventory(users, self._clients, now)
         snapshot, new_ips = self._history.update(sessions, now)
-        sign_ins = self._publish_sign_ins(inventory, sessions, {row.ip for row in new_ips})
+        sign_ins = self._publish_sign_ins(
+            inventory,
+            sessions,
+            {row.ip for row in new_ips},
+            clients={key: client for key, (_, client) in eligible.items()},
+        )
         self._inventory_at = now
         diagnostics = self._inventory_and_ban_metrics(inventory, now)
         for old, current in source_changes(previous, sessions):
@@ -195,7 +214,11 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
             )
         for activity in new_ips:
             self._observations.record_new_source(now)
-            self._publish_new_ip(activity, new_session=activity in sign_ins)
+            self._publish_new_ip(
+                activity,
+                new_session=activity in sign_ins,
+                client_details=source_client_context(eligible, previous, activity.ip),
+            )
         if new_ips:
             self._diagnostic_store.async_delay_save(self._observations.serialize, 10)
         if snapshot.latest and self._geolocation:
@@ -209,9 +232,7 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
         if self.account_diagnostics:
             active = [user for user in users if user.is_active and not user.system_generated]
             diagnostics["administrator_accounts"] = sum(user.is_admin for user in active)
-            enabled_mfa = [
-                await self.hass.auth.async_get_enabled_mfa(user) for user in active
-            ]
+            enabled_mfa = [await self.hass.auth.async_get_enabled_mfa(user) for user in active]
             diagnostics["accounts_without_mfa"] = sum(not modules for modules in enabled_mfa)
         diagnostics["source_matches_trusted_proxy"] = (
             self._source_matches_proxy(snapshot.latest.ip) if snapshot.latest else None
@@ -222,11 +243,13 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
         diagnostics.update(self._rolling_metrics(dt_util.utcnow()))
 
         user_access = latest_activity_by_key(
-            (activity.user_id, activity) for activity in sessions.values()
+            (activity.user_id, activity)
+            for activity in sessions.values()
             if activity.user_id in self._tracked_users
         )
         client_access = latest_activity_by_key(
-            (client, activity) for activity, client in eligible.values()
+            (client, activity)
+            for activity, client in eligible.values()
             if client in self._tracked_clients
         )
         user_inventory = {
@@ -255,6 +278,8 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
         inventory: dict[str, Session],
         sessions: dict[str, Activity],
         new_ips: set[str],
+        *,
+        clients: dict[str, str | None],
     ) -> set[Activity]:
         """Report newly issued normal sessions with observed, eligible activity."""
         sign_ins: set[Activity] = set()
@@ -275,6 +300,7 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
                 username=activity.username,
                 created_at=session.created_at.isoformat(),
                 new_ip=activity.ip in new_ips,
+                **client_context(clients.get(key)),
             )
             sign_ins.add(activity)
         return sign_ins
@@ -340,29 +366,29 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
             ip, dt_util.utcnow()
         )
         kind = "new_source_ip" if event_type == EVENT_NEW_IP else data["kind"]
-        journal = self.journal
+        journal = self.journal if self.recording else None
         row = journal.append(kind, data, dt_util.utcnow()) if journal is not None else None
         if row is not None:
             self._schedule_journal_save()
 
         @callback
         def publish(details: dict) -> None:
-            if journal is not None and row is not None and details:
+            if journal is self.journal and row is not None and details:
                 journal.enrich(row, details)
                 self._schedule_journal_save()
             # Coordinates stay private, including when the panel is disabled.
             public = {k: v for k, v in details.items() if k not in ("latitude", "longitude")}
             self.hass.bus.async_fire(event_type, {**public, **data})
 
-        if self._enricher.event_lookups:
-            self._enricher.lookup(ip, publish, data.get("hostname"))
+        if not self._unloading and (self.map_enabled or self._enricher.reverse_dns):
+            self._enricher.lookup(ip, publish, data.get("hostname"), allow_geo=self.map_enabled)
         else:
             publish({})
 
     @callback
     def _schedule_journal_save(self) -> None:
         """Bound the write rate without postponing saves under continuous load."""
-        if self._journal_pending or self.journal is None:
+        if self._journal_pending:
             return
         self._journal_pending = True
 
@@ -421,7 +447,13 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
         }
 
     @callback
-    def _publish_new_ip(self, activity: Activity, *, new_session: bool = False) -> None:
+    def _publish_new_ip(
+        self,
+        activity: Activity,
+        *,
+        new_session: bool = False,
+        client_details: dict[str, str | bool] | None = None,
+    ) -> None:
         used_at = activity.used_at.isoformat()
         self._publish_address(
             EVENT_NEW_IP,
@@ -430,6 +462,7 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
                 "username": activity.username,
                 "last_used_at": used_at,
                 "new_session": new_session,
+                **(client_details or {}),
             },
         )
         if self._notify:
@@ -462,11 +495,28 @@ class IPAccessCoordinator(DataUpdateCoordinator[Snapshot]):
         """Stop lookups and discard cached details on unload."""
         self._enricher.cancel()
 
+    @callback
+    def begin_unload(self) -> None:
+        """Flush basic alerts while their native event listeners still exist."""
+        self._unloading = True
+        self.cancel_geo_lookup()
+
+    @callback
+    def cancel_unload(self) -> None:
+        """Resume enrichment if Home Assistant could not unload the platforms."""
+        self._unloading = False
+
+    async def async_clear_log(self) -> None:
+        """Replace only the private journal after explicit administrator confirmation."""
+        self.journal = Journal(self.journal.days, self._excluded_ip)
+        self._journal_pending = False
+        await self._journal_store.async_save(self.journal.serialize())
+
     async def async_flush_observations(self) -> None:
         """Write pending rolling counts before a new entry instance starts."""
         self._unsubscribe()
         self.cancel_geo_lookup()
-        if self.journal is not None and self._journal_pending:
+        if self._journal_pending:
             await self._journal_store.async_save(self.journal.serialize())
             self._journal_pending = False
         await self._diagnostic_store.async_save(self._observations.serialize())

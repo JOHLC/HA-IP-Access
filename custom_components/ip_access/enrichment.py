@@ -1,10 +1,10 @@
 """Bounded address lookups shared by access events and the latest IP sensor."""
 
 import asyncio
+import socket
 from collections import OrderedDict, deque
 from collections.abc import Callable
 from datetime import datetime, timedelta
-import socket
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -25,10 +25,10 @@ type Listener = Callable[[Details], None]
 class AddressEnricher:
     """Share a single request per address and fall back to the original event."""
 
-    def __init__(self, hass: HomeAssistant, provider: str | None, event_lookups: bool):
+    def __init__(self, hass: HomeAssistant, provider: str | None, reverse_dns: bool):
         self.hass = hass
         self.provider = provider
-        self.event_lookups = event_lookups
+        self.reverse_dns = reverse_dns
         self._cache: OrderedDict[str, tuple[datetime, Details]] = OrderedDict()
         self._started: deque[datetime] = deque()
         self._pending: dict[str, list[Listener]] = {}
@@ -44,20 +44,24 @@ class AddressEnricher:
             del self._cache[ip]
         return None
 
-    def lookup(self, ip: str, notify: Listener, hostname: str | None = None) -> None:
+    def lookup(
+        self, ip: str, notify: Listener, hostname: str | None = None, *, allow_geo: bool = True
+    ) -> None:
         """Deliver cached or partial context without blocking the event loop."""
-        if (result := self.cached(ip)) is not None:
+        # DNS-only events must never inherit a sensor's public location lookup.
+        key = ip if allow_geo else f"dns/{ip}"
+        if (result := self.cached(key)) is not None:
             notify(result)
             return
-        if ip in self._pending:
-            if len(self._pending[ip]) < MAX_WAITERS:
-                self._pending[ip].append(notify)
+        if key in self._pending:
+            if len(self._pending[key]) < MAX_WAITERS:
+                self._pending[key].append(notify)
             else:
                 notify({})
             return
         scope = network_scope(ip)
-        geo = scope == "public" and self.provider is not None
-        dns = self.event_lookups and scope != "special" and not hostname
+        geo = allow_geo and scope == "public" and self.provider is not None
+        dns = self.reverse_dns and scope != "special" and not hostname
         if len(self._pending) >= MAX_CONCURRENT or not (dns or geo):
             notify({})
             return
@@ -68,9 +72,9 @@ class AddressEnricher:
             notify({})
             return
         self._started.append(now)
-        self._pending[ip] = [notify]
+        self._pending[key] = [notify]
         task = self.hass.async_create_task(
-            self._resolve(ip, geo, dns, hostname), "IP Access address lookup"
+            self._resolve(key, ip, geo, dns, hostname), "IP Access address lookup"
         )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -98,9 +102,7 @@ class AddressEnricher:
             return {}
         return await async_lookup(async_get_clientsession(self.hass), ip, self.provider)
 
-    async def _resolve(
-        self, ip: str, geo: bool, dns: bool, hostname: str | None
-    ) -> None:
+    async def _resolve(self, key: str, ip: str, geo: bool, dns: bool, hostname: str | None) -> None:
         async def limited(request) -> Details:
             async with asyncio.timeout(TIMEOUT):
                 return await request
@@ -120,16 +122,19 @@ class AddressEnricher:
             if all(isinstance(p, dict) and p for p in parts)
             else timedelta(minutes=10)
         )
-        self._cache[ip] = (dt_util.utcnow() + ttl, result)
+        self._cache[key] = (dt_util.utcnow() + ttl, result)
         if len(self._cache) > MAX_CACHE:
             self._cache.popitem(last=False)
-        for notify in self._pending.pop(ip):
+        for notify in self._pending.pop(key, ()):
             notify(result)
 
     def cancel(self) -> None:
-        """Discard outstanding work when the integration unloads."""
+        """Complete each waiter with basic details before cancelling network I/O."""
+        pending, self._pending = self._pending, {}
         for task in self._tasks:
             task.cancel()
         self._started.clear()
-        self._pending.clear()
         self._cache.clear()
+        for listeners in pending.values():
+            for notify in listeners:
+                notify({})

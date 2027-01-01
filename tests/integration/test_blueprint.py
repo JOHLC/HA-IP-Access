@@ -2,9 +2,10 @@
 
 import asyncio
 from datetime import timedelta
+from hashlib import sha256
 from pathlib import Path
-from unittest.mock import patch
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from homeassistant.components.automation.config import AUTOMATION_BLUEPRINT_SCHEMA
@@ -19,10 +20,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 from custom_components.ip_access.activity import Activity
 from custom_components.ip_access.const import DOMAIN, EVENT_DIAGNOSTIC, EVENT_NEW_IP
 
-FILE = (
-    Path(__file__).resolve().parents[2]
-    / "blueprints/automation/ip_access_notifications.yaml"
-)
+FILE = Path(__file__).resolve().parents[2] / "blueprints/automation/ip_access_notifications.yaml"
 PHONE = "a" * 32
 IP = "192.0.2.17"
 
@@ -41,9 +39,7 @@ async def setup_alerts(hass, integration=None, **options):
     await hass.async_block_till_done()
     (device,) = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
     data = await hass.async_add_executor_job(load_yaml, str(FILE))
-    bp = Blueprint(
-        data, schema=AUTOMATION_BLUEPRINT_SCHEMA, expected_domain="automation"
-    )
+    bp = Blueprint(data, schema=AUTOMATION_BLUEPRINT_SCHEMA, expected_domain="automation")
     inputs = BlueprintInputs(
         bp,
         {
@@ -211,9 +207,7 @@ async def test_full_event_context(hass):
     public = "1.1.1.1"
     with (
         patch(MODULE + ".async_lookup", return_value=GEO) as provider,
-        patch(
-            MODULE + ".socket.gethostbyaddr", return_value=("isp.example.", [], [])
-        ) as dns,
+        patch(MODULE + ".socket.gethostbyaddr", return_value=("isp.example.", [], [])) as dns,
     ):
         warning(hass, public)
         warning(hass, public)
@@ -246,9 +240,7 @@ async def test_full_event_context(hass):
         )
 
         coordinator = entry.runtime_data
-        coordinator._publish_new_ip(
-            Activity(public, dt.utcnow(), "Test account", "example")
-        )
+        coordinator._publish_new_ip(Activity(public, dt.utcnow(), "Test account", "example"))
         await hass.async_block_till_done()
         assert "👤 Test account" in calls[-1].data["message"]
         assert "Toronto" in calls[-1].data["message"]
@@ -272,9 +264,7 @@ async def test_lookup_privacy(hass):
     )
     with (
         patch(MODULE + ".async_lookup") as provider,
-        patch(
-            MODULE + ".socket.gethostbyaddr", return_value=("printer.local", [], [])
-        ) as dns,
+        patch(MODULE + ".socket.gethostbyaddr", return_value=("printer.local", [], [])) as dns,
     ):
         warning(hass, "::ffff:10.0.0.2")
         await hass.async_block_till_done()
@@ -288,9 +278,7 @@ async def test_lookup_privacy(hass):
         dns.assert_called_once_with("10.0.0.2")
 
 
-@pytest.mark.parametrize(
-    "options", [{"enable_geolocation": True}, {"event_lookups": True}]
-)
+@pytest.mark.parametrize("options", [{"enable_geolocation": True}, {"event_lookups": True}])
 async def test_separate_lookup_options(hass, options):
     calls, _, _ = await setup_alerts(hass, options, details="full")
     with (
@@ -407,9 +395,7 @@ async def test_successful_sign_in_and_refresh(hass):
         event = hass.states.get("event.ip_access_new_session_created")
         assert event.attributes["new_ip"] is True
         assert event.attributes["created_at"] == first.created_at.isoformat()
-        assert hass.states.get("event.ip_access_new_source_ip").attributes[
-            "new_session"
-        ]
+        assert hass.states.get("event.ip_access_new_source_ip").attributes["new_session"]
         for private in ("private-key", "private-id", "test-app"):
             assert private not in str(payload) + str(event.attributes)
         first.last_used_at = dt.utcnow()
@@ -481,9 +467,7 @@ async def test_session_exclusions_and_baseline(hass):
 
 async def test_two_sessions_during_one_poll(hass):
     calls, _, entry = await setup_alerts(hass, details="full")
-    await poll_sessions(
-        hass, entry, observed_session("a", IP), observed_session("b", IP)
-    )
+    await poll_sessions(hass, entry, observed_session("a", IP), observed_session("b", IP))
     assert len(calls) == 2
     assert all(call.data["title"] == "IP Access · Successful sign-in" for call in calls)
     assert len({call.data["data"]["tag"] for call in calls}) == 2
@@ -517,3 +501,140 @@ async def test_new_ip_alert_survives_missing_session_entity(hass):
     await hass.async_block_till_done()
     assert len(calls) == 1
     assert calls[0].data["title"] == "IP Access · New source IP"
+
+
+@pytest.mark.parametrize("fingerprint", [False, True])
+async def test_quiet_existing_oauth_client_only(hass, fingerprint):
+    client = "https://oauth.example.org/project"
+    calls, _, entry = await setup_alerts(
+        hass,
+        LOOKUPS,
+        details="full",
+        quiet_clients=("sha256:" + sha256(client.encode()).hexdigest() if fingerprint else client)
+        + " | AS12345",
+    )
+    first = observed_session("first", "1.1.1.1", client=client)
+    with (
+        patch(MODULE + ".async_lookup", return_value=GEO),
+        patch(MODULE + ".socket.gethostbyaddr", return_value=("host.example", [], [])),
+    ):
+        await poll_sessions(hass, entry, first)
+        assert len(calls) == 1
+        assert calls[-1].data["title"] == "IP Access · Successful sign-in"
+        assert "oauth.example.org" in calls[-1].data["message"]
+        assert client not in calls[-1].data["message"]
+
+        first.last_used_ip = "8.8.8.8"
+        first.last_used_at = dt.utcnow()
+        await poll_sessions(hass, entry, first)
+        assert len(calls) == 1
+        event = hass.states.get("event.ip_access_new_source_ip")
+        assert event.attributes["ip"] == first.last_used_ip
+        assert event.attributes["existing_session"] is True
+        assert event.attributes["client_id_hash"] == sha256(client.encode()).hexdigest()
+        assert event.attributes["asn"] == "AS12345"
+        assert client not in str(event.attributes)
+
+        new = observed_session("second", "9.9.9.9", client=client)
+        await poll_sessions(hass, entry, first, new)
+        assert len(calls) == 2
+        assert calls[-1].data["title"] == "IP Access · Successful sign-in"
+
+    # No attribution, invalid auth, and a similar but different client must still alert.
+    hass.bus.async_fire(EVENT_NEW_IP, {"ip": "192.0.2.20", "new_session": False})
+    hass.bus.async_fire(EVENT_DIAGNOSTIC, {"kind": "invalid_auth_detected", "ip": IP})
+    hass.bus.async_fire(
+        EVENT_NEW_IP,
+        {
+            "ip": "192.0.2.21",
+            "new_session": False,
+            "existing_session": True,
+            "client_id_hash": sha256((client + "2").encode()).hexdigest(),
+            "asn": "AS12345",
+        },
+    )
+    hass.bus.async_fire(
+        EVENT_NEW_IP,
+        {
+            "ip": "192.0.2.24",
+            "new_session": False,
+            "existing_session": True,
+            "client_id_hash": sha256(client.encode()).hexdigest(),
+            "asn": "AS999",
+        },
+    )
+    hass.bus.async_fire(
+        EVENT_NEW_IP,
+        {
+            "ip": "192.0.2.25",
+            "new_session": False,
+            "existing_session": True,
+            "client_id_hash": sha256(client.encode()).hexdigest(),
+        },
+    )
+    await hass.async_block_till_done()
+    assert len(calls) == 7
+
+
+async def test_quiet_client_does_not_hide_shared_source(hass):
+    client = "https://oauth.example.org/project"
+    calls, _, entry = await setup_alerts(
+        hass, quiet_clients=client + " | AS12345", events=["new_source_ip"]
+    )
+    a = observed_session("a", IP, client=client)
+    b = observed_session("b", IP, client="other")
+    await poll_sessions(hass, entry, a, b)
+    assert len(calls) == 1
+    a.last_used_ip = b.last_used_ip = "192.0.2.23"
+    a.last_used_at = b.last_used_at = dt.utcnow()
+    await poll_sessions(hass, entry, a, b)
+    assert len(calls) == 2
+    event = hass.states.get("event.ip_access_new_source_ip")
+    assert "client_id_hash" not in event.attributes
+
+
+@pytest.mark.parametrize("reload_entry", [False, True])
+async def test_lookup_during_reload_delivers_once(hass, reload_entry):
+    """Logging, the event entity and a phone automation must agree during a reload."""
+    calls, _, entry = await setup_alerts(hass, {**LOOKUPS, "dashboard": True}, details="full")
+    started, release = asyncio.Event(), asyncio.Event()
+    received = []
+    unsubscribe = hass.bus.async_listen(EVENT_DIAGNOSTIC, received.append)
+
+    async def slow_lookup(*args):
+        started.set()
+        await release.wait()
+        return GEO
+
+    with patch(MODULE + ".async_lookup", side_effect=slow_lookup):
+        warning(hass, "1.1.1.1", "example.test")
+        await asyncio.wait_for(started.wait(), 1)
+        if reload_entry:
+            assert await hass.config_entries.async_reload(entry.entry_id)
+        release.set()
+        await hass.async_block_till_done()
+    unsubscribe()
+    assert len(entry.runtime_data.journal.rows) == 1
+    assert len([e for e in received if e.data["kind"] == "invalid_auth_detected"]) == 1
+    assert len(calls) == 1
+    assert "1.1.1.1" in calls[0].data["message"]
+    assert ("Toronto" in calls[0].data["message"]) is not reload_entry
+
+
+async def test_event_dns_does_not_enable_location(hass):
+    calls, _, entry = await setup_alerts(
+        hass, {**LOOKUPS, "event_lookups": False, "reverse_dns": True}, details="full"
+    )
+    with (
+        patch(MODULE + ".async_lookup", return_value=GEO) as provider,
+        patch(MODULE + ".socket.gethostbyaddr", return_value=("device.example", [], [])),
+    ):
+        entry.runtime_data._enricher.lookup("1.1.1.1", lambda _: None)
+        await hass.async_block_till_done()
+        warning(hass, "1.1.1.1")
+        warning(hass, "8.8.8.8")
+        await hass.async_block_till_done()
+        provider.assert_awaited_once()
+        assert len(calls) == 2
+        assert all("Toronto" not in call.data["message"] for call in calls)
+        assert not entry.runtime_data.map_enabled

@@ -31,7 +31,7 @@ function renderRecord(row, format) {
   const time = el("time", format.format(new Date(row.time)));
   time.dateTime = row.time;
   const account = el("span", row.ip, "ip");
-  account.append(el("small", row.username || client(row) || ""));
+  account.append(el("small", row.username || row.client_host || client(row) || ""));
   const address = el("span", origin(row));
   address.append(el("small", network(row)));
   const type = el("span", labels[row.kind], "badge " + group(row));
@@ -41,7 +41,7 @@ function renderRecord(row, format) {
   const fields = [
     ["Event time (UTC)", row.time], ["Account", row.username],
     ["Address", row.ip], ["Scope", row.scope], ["Hostname", row.hostname],
-    ["Client", client(row)], ["Route", row.request_path],
+    ["OAuth app host", row.client_host], ["Client", client(row)], ["Route", row.request_path],
     ["Previous IP history", row.new_ip == null ? null : row.new_ip ? "First seen" : "Recognized"],
     ["Rejected from IP in prior hour (including this event)", row.source_invalid_auth_requests_1h],
     ["Network", network(row)], ["Approximate location", place(row)],
@@ -240,6 +240,7 @@ class IPAccessPanel extends HTMLElement {
   summary() {
     const info = this.info;
     const alerts = [];
+    if (info.recording === false) alerts.push("Recording paused. Saved events still expire.");
     if (!info.healthy) alerts.push("Monitoring is unavailable. Showing saved events.");
     if (info.warnings_enabled === false) alerts.push("System Log events are off. Rejected requests are not being monitored.");
     this.$("warning").hidden = !alerts.length;
@@ -306,7 +307,7 @@ class IPAccessPanel extends HTMLElement {
       return node;
     }));
     if (!shown.length) records.append(el("p", this.rows.length ?
-      "No events match these filters." : "No events recorded yet. Logging starts when the dashboard is enabled."));
+      "No events match these filters." : "No events recorded yet. Only events observed while recording appear here."));
     this.$("page").textContent = (this.page + 1) + " / " + total;
     this.$("prev").disabled = this.page === 0;
     this.$("next").disabled = this.page === total - 1;
@@ -394,7 +395,7 @@ class IPAccessPanel extends HTMLElement {
     this.$("empty-map").textContent = this.info.map_enabled ? "No mapped events in this view" : "Location lookup is off";
     if (!groups.size) list.append(el("p", "No public coordinates in this view."));
     this.$("caption").textContent = (this.info.map_enabled ?
-      "Choose a location to filter the log. " : "Enable an IP location provider and alert lookups under History and privacy for future events. ") +
+      "Choose a location to filter the log. " : "Select public events in Configure > IP location & DNS to map future events. ") +
       unmapped + " public without coordinates · " + (rows.length - count - unmapped) + " local or special-use.";
   }
 }

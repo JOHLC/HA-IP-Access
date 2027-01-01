@@ -4,7 +4,6 @@ import logging
 from pathlib import Path
 
 import probatio
-
 from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
@@ -56,7 +55,7 @@ def websocket_activity(
 ) -> None:
     """Only serve the current enabled entry, never a stale coordinator."""
     entries = hass.config_entries.async_loaded_entries(DOMAIN)
-    if not entries or entries[0].runtime_data.journal is None:
+    if not entries or not entries[0].runtime_data.show_panel:
         connection.send_error(msg["id"], "not_found", "IP Access dashboard is disabled")
         return
     coordinator = entries[0].runtime_data
@@ -65,6 +64,7 @@ def websocket_activity(
     response = {
         "version": journal.version,
         "days": journal.days,
+        "recording": coordinator.recording,
         "limit": MAX_EVENTS,
         "truncated": journal.truncated,
         "healthy": coordinator.last_update_success,

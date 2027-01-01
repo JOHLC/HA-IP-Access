@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from ipaddress import IPv6Address, ip_address
-
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     from homeassistant.auth.models import User
@@ -81,9 +83,61 @@ async def async_read_activity(
             except ValueError:
                 continue
             activity[token.id] = (
-                Activity(ip, token.last_used_at, user.name, user.id), token.client_id
+                Activity(ip, token.last_used_at, user.name, user.id),
+                token.client_id,
             )
     return activity
+
+
+def client_context(client_id: str | None) -> dict[str, str]:
+    """Identify an OAuth client without exposing the raw identifier or URL path."""
+    if not client_id:
+        return {}
+    details = {"client_id_hash": sha256(client_id.encode()).hexdigest()}
+    try:
+        url = urlsplit(client_id)
+        if (
+            url.scheme in ("http", "https")
+            and url.hostname
+            and not url.username
+            and not url.password
+            and len(url.hostname) <= 253
+            and re.fullmatch(r"[a-z0-9.-]+", url.hostname)
+        ):
+            details["client_host"] = url.hostname
+    except ValueError:
+        pass
+    return details
+
+
+def client_label(client_id: str) -> str:
+    """Use safe labels, including a stable suffix for opaque IDs."""
+    details = client_context(client_id)
+    host = details.get("client_host")
+    if host == "oauth-redirect.googleusercontent.com":
+        return f"Google ({host})"
+    if host == "home-assistant.io":
+        return "Home Assistant (home-assistant.io)"
+    if host:
+        return host
+    return f"App {details['client_id_hash'][:8]}"
+
+
+def source_client_context(
+    rows: dict[str, tuple[Activity, str | None]],
+    previous: dict[str, Activity] | None,
+    ip: str,
+) -> dict[str, str | bool]:
+    """Attribute a source only when every observed session at that IP agrees."""
+    matching = {key: client for key, (row, client) in rows.items() if row.ip == ip}
+    clients = set(matching.values())
+    if len(clients) != 1 or None in clients or "" in clients:
+        return {}
+    client = next(iter(clients))
+    return {
+        **client_context(client),
+        "existing_session": previous is not None and matching.keys() <= previous.keys(),
+    }
 
 
 def latest_activity_by_key(
@@ -107,12 +161,13 @@ def load_history(rows: dict) -> dict[str, IPHistory]:
             ip = normalize_ip(key)
         except ValueError:
             continue
-        last = parse_timestamp(row.get("last") or row.get("last_used_at") or row.get("last_authenticated"))
+        last = parse_timestamp(
+            row.get("last") or row.get("last_used_at") or row.get("last_authenticated")
+        )
         if last is None:
             continue
         previous = parse_timestamp(
-            row.get("previous") or row.get("prev_used_at")
-            or row.get("previous_authenticated_time")
+            row.get("previous") or row.get("prev_used_at") or row.get("previous_authenticated_time")
         )
         existing = history.get(ip)
         timestamps = {stamp for stamp in (last, previous) if stamp is not None and stamp <= last}
@@ -138,11 +193,10 @@ class ActivityHistory:
     ) -> tuple[Snapshot, list[Activity]]:
         """Advance history and emit each newly observed address once."""
         cutoff = now - self.retention
-        self.known = {
-            ip: row for ip, row in self.known.items() if row.last >= cutoff
-        }
+        self.known = {ip: row for ip, row in self.known.items() if row.last >= cutoff}
         changed = (
-            row for session, row in sessions.items()
+            row
+            for session, row in sessions.items()
             if row.used_at >= cutoff
             and (self.sessions is None or row != self.sessions.get(session))
         )
@@ -165,6 +219,11 @@ class ActivityHistory:
             return Snapshot(None), list(new_ips.values())
         known = self.known.get(latest.ip)
         previous = known.previous if known and known.last == latest.used_at else None
-        if known and known.last > latest.used_at and known.previous and known.previous < latest.used_at:
+        if (
+            known
+            and known.last > latest.used_at
+            and known.previous
+            and known.previous < latest.used_at
+        ):
             previous = known.previous
         return Snapshot(latest, previous, latest.ip in new_ips), list(new_ips.values())

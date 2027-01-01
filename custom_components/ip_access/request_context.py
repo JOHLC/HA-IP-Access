@@ -11,6 +11,7 @@ _ROUTES = (
     "/auth/login_flow",
     "/auth/authorize",
     "/auth/token",
+    "/api/config",
     "/api/websocket",
     "/api/webhook",
     "/api/mobile_app",

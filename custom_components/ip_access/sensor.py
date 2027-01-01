@@ -4,16 +4,24 @@ from datetime import datetime
 from hashlib import sha256
 
 import probatio
-
-from homeassistant.components.sensor import PLATFORM_SCHEMA as SENSOR_PLATFORM_SCHEMA, SensorDeviceClass, SensorEntity, SensorEntityDescription
+from homeassistant.components.sensor import PLATFORM_SCHEMA as SENSOR_PLATFORM_SCHEMA
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+)
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv, entity_registry as er
-from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback, AddEntitiesCallback
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
+)
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import SERVICE_DEVICE, IPAccessConfigEntry
-from .activity import Activity
+from .activity import Activity, client_label
 from .const import (
     CONF_EXCLUDE,
     CONF_EXCLUDE_CLIENTS,
@@ -101,7 +109,7 @@ async def async_setup_entry(
         *(DiagnosticSensor(coordinator, description) for description in METRICS),
     ]
     for client in settings.get(CONF_TRACKED_CLIENTS, []):
-        entities.append(IPAccessTimestampSensor(coordinator, name=client, client_id=client))
+        entities.append(IPAccessTimestampSensor(coordinator, name=client_label(client), client_id=client))
     selected = settings.get(CONF_TRACKED_USERS, [])
     if selected:
         for user in await hass.auth.async_get_users():
