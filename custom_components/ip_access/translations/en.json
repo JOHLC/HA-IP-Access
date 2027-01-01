@@ -67,7 +67,7 @@
       },
       "notifications": {
         "title": "Notifications",
-        "description": "{monitoring}\n\n**Phone alerts** use the [IP Access blueprint](https://github.com/JOHLC/HA-IP-Access#phone-alerts). Choose events and quiet rules in the automation. These work independently of persistent notifications.",
+        "description": "{monitoring}\n\n**Phone alerts** use the [IP Access blueprint]({blueprint_url}). Choose events and quiet rules in the automation. These work independently of persistent notifications.",
         "data": {
           "enable_notification": "Notify me in Home Assistant",
           "retention_days": "Days to remember an inactive IP"

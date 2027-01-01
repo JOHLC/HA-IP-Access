@@ -228,7 +228,10 @@ class IPAccessOptionsFlow(OptionsFlowWithReload):
             )
         return self.async_show_form(
             step_id="notifications",
-            description_placeholders=_status(self.hass),
+            description_placeholders={
+                **_status(self.hass),
+                "blueprint_url": "https://github.com/JOHLC/HA-IP-Access#phone-alerts",
+            },
             data_schema=probatio.Schema(
                 {
                     probatio.Required(CONF_NOTIFY, default=current[CONF_NOTIFY]): BooleanSelector(),
