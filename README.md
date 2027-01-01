@@ -23,6 +23,19 @@ For manual installation, copy `custom_components/ip_access` from this repository
 
 <!-- ha-marketplace:exclude-end -->
 
+## IP Access dashboard
+
+In **Settings > Devices & services > IP Access > Configure > History and privacy**, enable **Show admin dashboard and save event details**. Choose **IP Access** in the sidebar or open `/ip-access`. Administrators only. If a custom sidebar hides new panels, allow this path there too. The panel and static map come with the integration.
+
+- **Current summary** shows distinct session IPs and rejected requests in the last 24 hours, issued sessions and current bans. These use the integration's existing counters and stay independent of the log filters.
+- **Activity log** starts when enabled. Filter by time, event, network or text. Expand a row for available account, hostname, client, route, network and per-IP rejection details. A sign-in from a new address appears once and matches both filters. New IPs can also be existing sessions changing networks. Ordinary token refreshes do not create sign-in records. Rejections require [System Log events](#invalid-authentication-monitoring).
+- **Access map** groups events at the same approximate network coordinates. Select **Sign-ins** to show only newly issued sessions. Select a marker or a public origin to filter the log. Marker size and count show volume. Ring colors show the breakdown by event. Local, special-use and unlocated addresses stay in the log.
+- For future map points, choose an **IP location lookup** provider and enable **Look up addresses for access alerts**. This sends public event IPs to that provider and uses the system DNS resolver for hostnames. The panel makes no additional lookups or external map requests. A provider may omit coordinates. VPNs, mobile carriers and proxies can move the apparent origin far from the user.
+
+The dashboard is off by default. When enabled, it saves the latest 1,000 events for up to 30 days or the configured IP retention period, whichever is shorter. Data stays in a private Home Assistant store independent of Recorder and can appear in backups. It can include source IPs, account names, sanitized request details and approximate coordinates rounded to two decimal places. It never stores credential values. Adding an IP exclusion removes matching rows on reload. Client exclusions apply going forward. Disabling the dashboard deletes this detailed history. Existing entities, alerts, IP memory and totals remain separate.
+
+The panel checks for changes every 30 seconds while visible. Writes are batched for 10 seconds, so a sudden power loss can lose recent events. The log reflects events observed by IP Access and cannot reconstruct past sign-ins or capture sessions missed between polls.
+
 ## Phone alerts
 
 [Import the IP Access phone alerts blueprint](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FJOHLC%2FHA-IP-Access%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fip_access_notifications.yaml) · [View the YAML](https://github.com/JOHLC/HA-IP-Access/blob/main/blueprints/automation/ip_access_notifications.yaml)
@@ -112,7 +125,7 @@ Version 0.6 removes the standalone diagnostic option. If you used the extra enti
 - **Shared data.** Entity attributes, notifications and events may include IPs and usernames. Invalid authentication events can also contain the hostname, known route prefix, reported client family and major version, OS and aggregate counts. Phone privacy choices control the push message only. Home Assistant can retain these event attributes. IP Access omits the raw user agent, query strings, login flow identifiers and unknown path segments. Optional account details include aggregate administrator and MFA counts. Selected user and client IDs are part of the integration settings.
 - **Lookups.** Selecting a provider sends the latest eligible public session IP over HTTPS. The separate alert lookup switch enables reverse DNS through the system resolver for public and local IPs and extends the selected provider to public event IPs. Core may already supply a hostname. Local and special-use IPs skip GeoIP. With the provider off, DNS can still work. Lookups run concurrently with a two-second timeout. Results stay in memory for up to 12 hours. IP Access limits new lookups to six at once and 30 per minute. Alerts still go out with available details when lookups fail or reach these limits.
 - **Import.** If setup detects an Authenticated history file, you can opt in to copying its known IP addresses and timestamps under **History and privacy**. The original files are left untouched. Existing IP Access history survives upgrades and reloads.
-- **Removal.** Removing the integration entry in Devices & services deletes the private IP and observation stores. Remove the entry before uninstalling its code. Reinstalling starts from session information still available in Home Assistant. Recorder, event history, notifications, backups and any original Authenticated files are managed separately.
+- **Removal.** Removing the integration entry in Devices & services deletes the private IP, observation and dashboard stores. Remove the entry before uninstalling its code. Reinstalling starts from session information still available in Home Assistant. Recorder, event history, notifications, backups and any original Authenticated files are managed separately.
 
 The IP is whatever Home Assistant recorded. For reverse proxies, consult [Home Assistant's HTTP integration documentation](https://www.home-assistant.io/integrations/http/#reverse-proxies) and compare against an access test from a known external network. IP Access currently observes activity and does not manage Home Assistant's IP bans.
 
@@ -131,3 +144,5 @@ GitHub Actions also runs hassfest and Marketplace validation.
 ## Credits
 
 IP Access was inspired by [Authenticated](https://github.com/custom-components/authenticated) by Joakim Sørensen (@ludeeus). The project retains the original [MIT notice](LICENSE) and supports importing Authenticated's known-IP history.
+
+The offline map uses simplified [Natural Earth](https://www.naturalearthdata.com/) boundaries from the QGIS world map.

@@ -2,6 +2,7 @@
   "domain": "ip_access",
   "name": "IP Access",
   "after_dependencies": [
+    "frontend",
     "system_log"
   ],
   "categories": [
@@ -13,12 +14,13 @@
   "config_flow": true,
   "dependencies": [
     "http",
-    "persistent_notification"
+    "persistent_notification",
+    "websocket_api"
   ],
   "documentation": "https://github.com/JOHLC/HA-IP-Access#readme",
   "integration_type": "service",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/JOHLC/HA-IP-Access/issues",
   "single_config_entry": true,
-  "version": "0.8.0"
+  "version": "0.9.0"
 }

@@ -6,6 +6,8 @@ EVENT_DIAGNOSTIC = "ip_access_diagnostic"
 SENSOR_OBJECT_ID = "last_successful_authentication"
 
 OBSERVATIONS_KEY = f"{DOMAIN}.observations"
+JOURNAL_KEY = f"{DOMAIN}.journal"
+CONF_DASHBOARD = "dashboard"
 CONF_IMPORT_HISTORY = "import_history"
 CONF_NOTIFY = "enable_notification"
 CONF_EXCLUDE = "exclude"

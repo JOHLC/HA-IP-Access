@@ -6,8 +6,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN, OBSERVATIONS_KEY
+from .const import DOMAIN, JOURNAL_KEY, OBSERVATIONS_KEY
 from .coordinator import IPAccessCoordinator
+from .panel import async_setup_panel
 
 type IPAccessConfigEntry = ConfigEntry[IPAccessCoordinator]
 
@@ -49,6 +50,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: IPAccessConfigEntry) -> 
             registry.async_update_entity(entity.entity_id, device_id=device.id)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if coordinator.journal is not None:
+        await async_setup_panel(hass, entry)
     return True
 
 
@@ -61,6 +64,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: IPAccessConfigEntry) ->
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: IPAccessConfigEntry) -> None:
-    """Delete the two private stores only on removal, after unload has flushed writes."""
-    for key in (DOMAIN, OBSERVATIONS_KEY):
+    """Delete the private stores only on removal, after unload has flushed writes."""
+    for key in (DOMAIN, OBSERVATIONS_KEY, JOURNAL_KEY):
         await Store(hass, 1, key, private=True, atomic_writes=True).async_remove()

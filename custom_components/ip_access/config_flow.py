@@ -22,6 +22,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import (
     CONF_ACCOUNT_DIAGNOSTICS,
+    CONF_DASHBOARD,
     CONF_EVENT_LOOKUPS,
     CONF_EXCLUDE,
     CONF_EXCLUDE_CLIENTS,
@@ -104,6 +105,9 @@ def _form(values: dict, users: list, errors: dict, offer_import: bool) -> probat
             probatio.Required(PRIVACY): section(
                 probatio.Schema({
                     **extra,
+                    probatio.Optional(
+                        CONF_DASHBOARD, default=privacy.get(CONF_DASHBOARD, False)
+                    ): BooleanSelector(),
                     probatio.Required(
                         CONF_RETENTION, default=privacy[CONF_RETENTION]
                     ): NumberSelector(

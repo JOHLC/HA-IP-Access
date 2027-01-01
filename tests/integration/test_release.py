@@ -393,3 +393,45 @@ async def test_disabled_entry_removal(hass):
     await hass.async_block_till_done()
     for key in ("ip_access", "ip_access.observations"):
         assert await Store(hass, 1, key).async_load() is None
+
+
+async def test_dashboard_history(hass):
+    """Exercise the live capture path, privacy boundary, flush and options reload."""
+    from unittest.mock import MagicMock
+    from homeassistant.exceptions import Unauthorized
+    from custom_components.ip_access.panel import websocket_activity
+
+    entry = await setup(hass)
+    assert entry.runtime_data.journal is None
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "dashboard": True})
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    c = entry.runtime_data
+    assert not c.journal.rows
+    c._publish("new_session_created", ip="1.1.1.1", username="Test", new_ip=True,
+               created_at=dt.utcnow().isoformat())
+    c._publish_new_ip(Activity("1.1.1.1", dt.utcnow(), "Test"), new_session=True)
+    c._publish("invalid_auth_detected", ip="192.0.2.1", observed_at=dt.utcnow().isoformat())
+    await hass.async_block_till_done()
+    assert len(c.journal.rows) == 2
+    conn = MagicMock()
+    conn.user.is_admin = True
+    websocket_activity(hass, conn, {"id": 1})
+    result = conn.send_result.call_args.args[1]
+    assert len(result["rows"]) == 2
+    websocket_activity(hass, conn, {"id": 2, "version": result["version"]})
+    assert "rows" not in conn.send_result.call_args.args[1]
+    conn.user.is_admin = False
+    with pytest.raises(Unauthorized):
+        websocket_activity(hass, conn, {"id": 3})
+    assert conn.send_result.call_count == 2
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(entry.runtime_data.journal.rows) == 2
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "dashboard": False})
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert await Store(hass, 1, "ip_access.journal").async_load() is None
+    conn.user.is_admin = True
+    websocket_activity(hass, conn, {"id": 4})
+    assert conn.send_error.call_args.args[1] == "not_found"

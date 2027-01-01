@@ -37,6 +37,7 @@
           "privacy": {
             "name": "History and privacy",
             "data": {
+              "dashboard": "Show admin dashboard and save event details",
               "retention_days": "Days to remember IP addresses",
               "provider": "IP location lookup",
               "account_diagnostics": "Include account security details",
@@ -44,6 +45,7 @@
               "event_lookups": "Look up addresses for access alerts"
             },
             "data_description": {
+              "dashboard": "Keep up to 1,000 events locally for at most 30 days or the shorter IP retention period. Includes IPs, names, request context and optional approximate locations. Turning this off clears the detailed log.",
               "retention_days": "An address can trigger a new alert after this many days of inactivity.",
               "provider": "Selecting a provider sends the latest public session IP to that service. Off disables all location lookups.",
               "account_diagnostics": "Show how many accounts are administrators or lack multi-factor authentication. Send account changes to automations.",
@@ -101,12 +103,14 @@
           "privacy": {
             "name": "History and privacy",
             "data": {
+              "dashboard": "Show admin dashboard and save event details",
               "retention_days": "Days to remember IP addresses",
               "provider": "IP location lookup",
               "account_diagnostics": "Include account security details",
               "event_lookups": "Look up addresses for access alerts"
             },
             "data_description": {
+              "dashboard": "Keep up to 1,000 events locally for at most 30 days or the shorter IP retention period. Includes IPs, names, request context and optional approximate locations. Turning this off clears the detailed log.",
               "retention_days": "An address can trigger a new alert after this many days of inactivity.",
               "provider": "Selecting a provider sends the latest public session IP to that service. Off disables all location lookups.",
               "account_diagnostics": "Show how many accounts are administrators or lack multi-factor authentication. Send account changes to automations.",

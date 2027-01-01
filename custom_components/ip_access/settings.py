@@ -4,6 +4,7 @@ from ipaddress import ip_network
 
 from .const import (
     CONF_ACCOUNT_DIAGNOSTICS,
+    CONF_DASHBOARD,
     CONF_EVENT_LOOKUPS,
     CONF_EXCLUDE,
     CONF_EXCLUDE_CLIENTS,
@@ -41,6 +42,7 @@ def form_values(settings: dict) -> dict:
             CONF_TRACKED_CLIENTS: settings.get(CONF_TRACKED_CLIENTS, []),
         },
         PRIVACY: {
+            CONF_DASHBOARD: settings.get(CONF_DASHBOARD, False),
             CONF_EVENT_LOOKUPS: settings.get(CONF_EVENT_LOOKUPS, False),
             CONF_RETENTION: settings.get(CONF_RETENTION, DEFAULT_RETENTION),
             CONF_PROVIDER: (
@@ -68,6 +70,7 @@ def from_form(values: dict, settings: dict) -> dict:
         ],
         CONF_TRACKED_USERS: individual.get(CONF_TRACKED_USERS, []),
         CONF_TRACKED_CLIENTS: individual.get(CONF_TRACKED_CLIENTS, []),
+        CONF_DASHBOARD: privacy.get(CONF_DASHBOARD, False),
         CONF_RETENTION: int(privacy[CONF_RETENTION]),
         CONF_GEOLOCATION: provider != GEO_OFF,
         CONF_EVENT_LOOKUPS: privacy.get(CONF_EVENT_LOOKUPS, False),
