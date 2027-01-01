@@ -435,3 +435,40 @@ async def test_dashboard_history(hass):
     conn.user.is_admin = True
     websocket_activity(hass, conn, {"id": 4})
     assert conn.send_error.call_args.args[1] == "not_found"
+
+
+async def test_panel_registration_and_coordinates(hass):
+    """Use the real panel registry with a synthetic lookup and a mocked HTTP mount."""
+    from homeassistant.components import frontend
+    from custom_components.ip_access.const import EVENT_DIAGNOSTIC
+
+    entry = await setup(hass)
+    assert not frontend.async_panel_exists(hass, "ip-access")
+    hass.config.components.add("frontend")
+    options = {**entry.options, "dashboard": True, "enable_geolocation": True, "event_lookups": True}
+    hass.config_entries.async_update_entry(entry, options=options)
+    with patch.object(type(hass.http), "async_register_static_paths", AsyncMock()) as mount:
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert frontend.async_panel_exists(hass, "ip-access")
+        events = []
+        unsub = hass.bus.async_listen(EVENT_DIAGNOSTIC, events.append)
+        c = entry.runtime_data
+        result = {"latitude": "47.3", "longitude": "-122.0", "city": "Example"}
+        with patch("custom_components.ip_access.enrichment.async_lookup", AsyncMock(return_value=result)):
+            c._publish("invalid_auth_detected", ip="1.1.1.1", hostname="example.test",
+                       observed_at=dt.utcnow().isoformat())
+            await hass.async_block_till_done()
+        unsub()
+        assert events[-1].data["city"] == "Example"
+        assert "latitude" not in events[-1].data
+        assert c.journal.rows[-1]["latitude"] == "47.3"
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert frontend.async_panel_exists(hass, "ip-access")
+        assert entry.runtime_data.journal.rows[-1]["longitude"] == "-122.0"
+        mount.assert_awaited_once()
+        await hass.config_entries.async_remove(entry.entry_id)
+        await hass.async_block_till_done()
+        assert not frontend.async_panel_exists(hass, "ip-access")
+        assert await Store(hass, 1, "ip_access.journal").async_load() is None

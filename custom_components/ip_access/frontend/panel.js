@@ -150,9 +150,7 @@ class IPAccessPanel extends HTMLElement {
     };
   }
 
-  set narrow(value) { this.$("menu").narrow = value; }
   set hass(hass) {
-    this.$("menu").hass = hass;
     const changed = this.ha?.connection !== hass.connection ||
       this.ha?.user?.id !== hass.user?.id || this.ha?.user?.is_admin !== hass.user?.is_admin ||
       this.ha?.connected !== hass.connected;
@@ -182,7 +180,7 @@ class IPAccessPanel extends HTMLElement {
     this.page = 0;
     this.focusPoint = null;
     this.$("body").hidden = true;
-    for (const id of ["locations", "records", "pins", "stats", "clear", "search"]) {
+    for (const id of ["locations", "records", "pins", "stats", "clear", "count", "caption", "coverage"]) {
       this.$(id).replaceChildren();
     }
     this.$("search").value = "";
@@ -196,7 +194,7 @@ class IPAccessPanel extends HTMLElement {
       this.$("status").textContent = this.ha.connected === false ? "Offline" : "Admin required";
       return;
     }
-    const epoch = this.epoch;
+    let epoch = this.epoch;
     this.busy = true;
     this.$("refresh").disabled = true;
     try {
@@ -220,9 +218,10 @@ class IPAccessPanel extends HTMLElement {
     } catch (err) {
       if (epoch !== this.epoch) return;
       this.clearData();
+      epoch = this.epoch;
       this.$("status").textContent = err?.code === "not_found" ? "Dashboard disabled" : "Activity unavailable";
     } finally {
-      if (this.epoch === epoch || !this.busy && this.isConnected && !this.info) {
+      if (this.epoch === epoch && this.isConnected) {
         this.busy = false;
         this.$("refresh").disabled = false;
         this.timer = setTimeout(() => this.load(), 30000);
